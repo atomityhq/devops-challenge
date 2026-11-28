@@ -1,0 +1,119 @@
+
+#!/bin/bash
+set -euxo pipefail
+
+# Log cloud-init output for troubleshooting
+exec > >(tee -a /var/log/intern-task-bootstrap.log) 2>&1
+
+# 1. Update packages and install required tools
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io ufw iptables
+
+systemctl enable --now docker
+
+# 2. Create a non-root host user with passwordless sudo
+if ! id appadmin >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --groups sudo appadmin
+fi
+
+passwd -l appadmin
+
+echo 'appadmin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/appadmin
+chmod 0440 /etc/sudoers.d/appadmin
+visudo -cf /etc/sudoers.d/appadmin
+
+# 3. Configure the host firewall
+ufw default deny incoming
+ufw default allow outgoing
+
+ufw allow 5000/tcp
+
+ufw --force enable
+
+# 4. Prepare the application build directory
+mkdir -p /opt/intern-task-app/app
+
+printf '%s' '${dockerfile_b64}' | base64 --decode \
+    > /opt/intern-task-app/Dockerfile
+
+printf '%s' '${app_py_b64}' | base64 --decode \
+    > /opt/intern-task-app/app/app.py
+
+# 5. Build the actual Task 1 application image
+docker build \
+    -t intern-task-app:latest \
+    /opt/intern-task-app
+
+# 6. Configure Docker's forwarding firewall
+# Docker-published ports can bypass ordinary UFW INPUT rules.
+# DOCKER-USER provides filtering for forwarded container traffic.
+
+cat > /usr/local/sbin/intern-task-docker-firewall.sh <<'FIREWALL'
+#!/bin/bash
+set -e
+
+iptables -N DOCKER-USER 2>/dev/null || true
+
+iptables -C DOCKER-USER -m conntrack \
+    --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null || \
+iptables -I DOCKER-USER 1 -m conntrack \
+    --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+iptables -C DOCKER-USER -i docker0 -j ACCEPT 2>/dev/null || \
+iptables -I DOCKER-USER 2 -i docker0 -j ACCEPT
+
+iptables -C DOCKER-USER -p tcp \
+    -m conntrack --ctorigdstport 5000 -j ACCEPT 2>/dev/null || \
+iptables -I DOCKER-USER 3 -p tcp \
+    -m conntrack --ctorigdstport 5000 -j ACCEPT
+
+iptables -C DOCKER-USER -j DROP 2>/dev/null || \
+iptables -A DOCKER-USER -j DROP
+FIREWALL
+
+chmod 0755 /usr/local/sbin/intern-task-docker-firewall.sh
+
+cat > /etc/systemd/system/intern-task-docker-firewall.service <<'SERVICE'
+[Unit]
+Description=Firewall rules for Docker containers
+Requires=docker.service
+PartOf=docker.service
+After=docker.service
+Before=intern-task-app.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/intern-task-docker-firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+systemctl daemon-reload
+systemctl enable --now intern-task-docker-firewall.service
+
+# 7. Create a systemd service for the application container
+cat > /etc/systemd/system/intern-task-app.service <<'SERVICE'
+[Unit]
+Description=Intern Task Application Container
+Requires=docker.service intern-task-docker-firewall.service
+PartOf=docker.service
+After=docker.service intern-task-docker-firewall.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app -p 5000:5000 intern-task-app:latest
+ExecStop=/usr/bin/docker stop intern-task-app
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+# 8. Enable and start the application
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
