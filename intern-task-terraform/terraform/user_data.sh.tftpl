@@ -1,0 +1,110 @@
+
+#!/bin/bash
+set -euo pipefail
+
+exec > >(tee /var/log/intern-task-bootstrap.log | logger -t intern-task-bootstrap -s 2>/dev/console) 2>&1
+
+useradd --create-home --shell /bin/bash appadmin
+usermod -aG wheel appadmin
+
+cat > /etc/sudoers.d/appadmin <<'SUDOERS'
+appadmin ALL=(ALL) NOPASSWD:ALL
+SUDOERS
+chmod 0440 /etc/sudoers.d/appadmin
+
+dnf update -y
+dnf install -y docker iptables iptables-services
+
+systemctl enable --now docker
+
+systemctl enable --now docker
+
+mkdir -p /opt/intern-task-app/app
+
+echo '${dockerfile_base64}' | base64 --decode \
+  > /opt/intern-task-app/Dockerfile
+
+echo '${app_source_base64}' | base64 --decode \
+  > /opt/intern-task-app/app/app.py
+
+chmod -R 755 /opt/intern-task-app
+
+docker build \
+  --tag intern-task-app:local \
+  /opt/intern-task-app
+
+cat > /usr/local/sbin/configure-intern-task-firewall <<'FIREWALL'
+#!/bin/bash
+set -euo pipefail
+
+iptables -F INPUT
+iptables -P INPUT DROP
+
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+iptables -A INPUT -p tcp -s '${ssh_cidr}' --dport 22 -j ACCEPT
+
+iptables -A INPUT -p tcp --dport ${app_port} -j ACCEPT
+
+WAN_IF=$(ip -o route show default | awk '{print $5; exit}')
+
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -F DOCKER-USER
+
+iptables -A DOCKER-USER \
+  -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+
+iptables -A DOCKER-USER \
+  -i "$WAN_IF" -p tcp --dport 5000 -j RETURN
+
+iptables -A DOCKER-USER \
+  -i "$WAN_IF" -j DROP
+
+iptables -A DOCKER-USER -j RETURN
+
+iptables -P FORWARD ACCEPT
+
+FIREWALL
+
+chmod 750 /usr/local/sbin/configure-intern-task-firewall
+
+cat > /etc/systemd/system/intern-task-firewall.service <<'FIREWALL_UNIT'
+[Unit]
+Description=Configure firewall for intern-task-app
+After=docker.service
+Requires=docker.service
+Before=intern-task-app.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/configure-intern-task-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+FIREWALL_UNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-firewall.service
+
+cat > /etc/systemd/system/intern-task-app.service <<'APP_UNIT'
+[Unit]
+Description=Intern Task Application Container
+After=docker.service intern-task-firewall.service
+Requires=docker.service intern-task-firewall.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --name intern-task-app --publish 0.0.0.0:${app_port}:5000 --env PORT=5000 --read-only --cap-drop=ALL --security-opt no-new-privileges=true --pids-limit=100 intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+ExecStopPost=-/usr/bin/docker rm -f intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+APP_UNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
