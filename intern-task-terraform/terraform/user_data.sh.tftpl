@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euxo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install -y docker.io ufw
+
+useradd -m -s /bin/bash appadmin
+
+echo "appadmin ALL=(ALL) NOPASSWD:ALL" \
+  > /etc/sudoers.d/appadmin
+
+chmod 0440 /etc/sudoers.d/appadmin
+
+systemctl enable --now docker
+
+mkdir -p /opt/intern-task-app/app
+
+echo '${dockerfile}' | base64 -d \
+  > /opt/intern-task-app/Dockerfile
+
+echo '${app_source}' | base64 -d \
+  > /opt/intern-task-app/app/app.py
+
+docker build -t intern-task-app:local /opt/intern-task-app
+
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 5000/tcp
+ufw --force enable
+
+cat > /etc/systemd/system/intern-task-app.service <<'EOF'
+[Unit]
+Description=Intern Task Application
+Requires=docker.service
+After=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
