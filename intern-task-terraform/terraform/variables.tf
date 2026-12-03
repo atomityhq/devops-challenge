@@ -5,7 +5,7 @@ variable "aws_region" {
 }
 
 variable "ami_id" {
-  description = "Ubuntu 22.04 AMI ID (placeholder - the instance is never actually launched)"
+  description = "Placeholder AMI ID (the instance is never actually launched)"
   type        = string
   default     = "ami-0c02fb55956c7d316"
 }
