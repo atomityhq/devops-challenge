@@ -1,0 +1,8 @@
+aws_region         = "us-east-1"
+project_name       = "intern-task-app"
+ami_id             = "ami-09ad793fcb52676db"
+instance_type      = "t3.micro"
+vpc_cidr           = "10.0.0.0/16"
+public_subnet_cidr = "10.0.1.0/24"
+ssh_allowed_cidr   = "203.0.113.10/32"
+key_name           = null

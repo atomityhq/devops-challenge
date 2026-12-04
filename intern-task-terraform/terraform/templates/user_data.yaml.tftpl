@@ -1,0 +1,109 @@
+#cloud-config
+package_update: true
+packages:
+  - docker.io
+  - ufw
+  - iptables
+
+write_files:
+  - path: /etc/sudoers.d/appuser
+    owner: root:root
+    permissions: '0440'
+    content: |
+      appuser ALL=(ALL) NOPASSWD:ALL
+
+  - path: /etc/systemd/system/intern-task-app.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=intern-task-app container
+      Requires=docker.service intern-task-docker-firewall.service
+      After=network-online.target docker.service intern-task-docker-firewall.service
+      Wants=network-online.target
+
+      [Service]
+      Type=simple
+      ExecStartPre=-/usr/bin/docker rm --force intern-task-app
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app --publish 0.0.0.0:${app_port}:${app_port}/tcp --env PORT=${app_port} intern-task-app:local
+      ExecStop=/usr/bin/docker stop --time 10 intern-task-app
+      Restart=always
+      RestartSec=5
+      TimeoutStopSec=30
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /etc/systemd/system/intern-task-docker-firewall.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Filter forwarded traffic to Docker containers
+      Requires=docker.service
+      After=docker.service
+      Before=intern-task-app.service
+      PartOf=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/configure-intern-task-docker-firewall
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/configure-intern-task-docker-firewall
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -Eeuo pipefail
+      app_port=${app_port}
+      iptables="$(command -v iptables)"
+      external_interface="$(ip -o -4 route show default | awk 'NR == 1 {print $5}')"
+
+      if [[ -z "$external_interface" ]]; then
+        exit 1
+      fi
+
+      for attempt in $(seq 1 30); do
+        if "$iptables" -nL DOCKER-USER >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+
+      "$iptables" -nL DOCKER-USER >/dev/null 2>&1
+      "$iptables" -N intern_task_app_filter 2>/dev/null || true
+      "$iptables" -F intern_task_app_filter
+      "$iptables" -C DOCKER-USER -j intern_task_app_filter 2>/dev/null || "$iptables" -I DOCKER-USER 1 -j intern_task_app_filter
+      "$iptables" -A intern_task_app_filter -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+      "$iptables" -A intern_task_app_filter -i "$external_interface" -p tcp -m conntrack --ctorigdstport "$app_port" -j RETURN
+      "$iptables" -A intern_task_app_filter -i "$external_interface" -j DROP
+      "$iptables" -A intern_task_app_filter -j RETURN
+
+%{ for file in app_files }
+  - path: ${jsonencode(file.path)}
+    encoding: b64
+    owner: root:root
+    permissions: '0644'
+    content: ${jsonencode(file.content)}
+%{ endfor }
+
+runcmd:
+  - [useradd, --create-home, --shell, /bin/bash, appuser]
+  - [visudo, --check, --file=/etc/sudoers.d/appuser]
+  - [systemctl, enable, --now, docker]
+  - [docker, build, --tag, intern-task-app:local, /opt/intern-task-app]
+  - [ufw, default, deny, incoming]
+  - [ufw, default, allow, outgoing]
+  - [ufw, allow, from, "${ssh_allowed_cidr}", to, any, port, '22', proto, tcp]
+  - [ufw, allow, '${app_port}/tcp']
+  - [ufw, --force, enable]
+  # UFW reloads iptables; restart Docker so its forwarding chains exist again
+  # before the DOCKER-USER rule we add below is installed.
+  - [systemctl, restart, docker]
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, intern-task-docker-firewall.service]
+  - [systemctl, enable, --now, intern-task-app.service]
