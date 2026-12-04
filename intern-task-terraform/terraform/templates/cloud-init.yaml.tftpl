@@ -1,0 +1,58 @@
+#cloud-config
+users:
+  - name: ${admin_username}
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+%{ if admin_ssh_public_key != null ~}
+    ssh_authorized_keys:
+      - ${jsonencode(trimspace(admin_ssh_public_key))}
+%{ endif ~}
+
+package_update: true
+packages:
+  - docker.io
+  - ufw
+
+write_files:
+%{ for path, content in app_files ~}
+  - path: /opt/${app_name}/${path}
+    encoding: b64
+    content: ${base64encode(content)}
+%{ endfor ~}
+  - path: /etc/systemd/system/${app_name}.service
+    content: |
+      [Unit]
+      Description=${app_name} container
+      Requires=docker.service
+      After=docker.service network-online.target
+      Wants=network-online.target
+
+      [Service]
+      # Build only if the image is missing: a failed first build is retried by
+      # Restart=, and later reboots need no network.
+      ExecStartPre=/bin/sh -c 'docker image inspect ${app_name}:local >/dev/null 2>&1 || docker build -t ${app_name}:local /opt/${app_name}'
+      ExecStartPre=-/usr/bin/docker rm -f ${app_name}
+      # Host networking on purpose: ports published with -p are forwarded
+      # before ufw's rules are consulted, so ufw would not be in control.
+      ExecStart=/usr/bin/docker run --rm --name ${app_name} --network host --read-only --cap-drop ALL --security-opt no-new-privileges ${app_name}:local
+      ExecStop=/usr/bin/docker stop ${app_name}
+      SuccessExitStatus=143
+      Restart=always
+      RestartSec=10
+      TimeoutStartSec=600
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - set -eux
+  # Firewall first, so the app is never up without it.
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow ${app_port}/tcp
+  - ufw allow from ${ssh_allowed_cidr} to any port 22 proto tcp
+  - ufw --force enable
+  - systemctl daemon-reload
+  - systemctl enable --now docker.service
+  - systemctl enable --now ${app_name}.service
