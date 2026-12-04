@@ -1,0 +1,13 @@
+gitignore
+# Terraform working files: never commit these.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+# Variable files can hold real IPs; only an example file is committed.
+*.tfvars
+!example.tfvars
+# Built from a local cache, so it only has linux_amd64 checksums; versions.tf pins 6.71.0 exactly.
+.terraform.lock.hcl
