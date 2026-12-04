@@ -1,0 +1,3 @@
+# Allow-list: send the Docker build only what the image needs.
+*
+!app/app.py
