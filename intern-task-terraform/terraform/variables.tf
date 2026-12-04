@@ -43,3 +43,9 @@ variable "ssh_cidr" {
     error_message = "ssh_cidr must be a valid CIDR such as 203.0.113.10/32, and not 0.0.0.0/0."
   }
 }
+
+variable "ssh_public_key" {
+  description = "Optional SSH public key for the deploy user. Empty means no key is installed."
+  type        = string
+  default     = ""
+}
