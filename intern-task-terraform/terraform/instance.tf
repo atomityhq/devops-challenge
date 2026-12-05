@@ -28,5 +28,15 @@ resource "aws_instance" "app" {
   # before the instance starts. Nothing in the arguments above implies that ordering.
   depends_on = [aws_route.internet, aws_route_table_association.public]
 
+  # cloud-init runs user_data once, at first boot, so a changed user_data is never
+  # re-applied to a running instance. Since AWS provider 4.2 a user_data change is an
+  # in-place stop/start by default (not a replacement, as the README says), which would
+  # cost downtime and a new public IP for no effect. So Terraform ignores user_data
+  # after creation; to roll out a new bootstrap, replace the instance on purpose:
+  #   terraform apply -replace=aws_instance.app
+  lifecycle {
+    ignore_changes = [user_data]
+  }
+
   tags = { Name = "intern-task-app" }
 }
