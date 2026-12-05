@@ -1,0 +1,81 @@
+#!/bin/bash
+
+set -Eeuo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+# Install required system packages.
+apt-get update
+apt-get install -y docker.io ufw sudo
+
+# Create a non-root administrative user.
+if ! id -u devops >/dev/null 2>&1; then
+    useradd -m -s /bin/bash devops
+fi
+
+# Configure passwordless sudo as required.
+echo "devops ALL=(ALL) NOPASSWD:ALL" \
+    > /etc/sudoers.d/devops
+
+chmod 0440 /etc/sudoers.d/devops
+
+visudo -cf /etc/sudoers.d/devops
+
+# Enable and start Docker.
+systemctl enable --now docker.service
+
+# Create application directory.
+mkdir -p /opt/intern-task-app/app
+
+cd /opt/intern-task-app
+
+# Restore the actual Dockerfile from Task 1.
+echo '${dockerfile_b64}' | base64 -d > Dockerfile
+
+# Restore the actual Python application.
+echo '${app_source_b64}' | base64 -d > app/app.py
+
+# Build the application image.
+docker build -t intern-task-app:local .
+
+# Configure host firewall.
+# This is a fresh, dedicated EC2 instance.
+ufw --force reset
+ufw default deny incoming
+ufw default allow outgoing
+
+ufw allow ${app_port}/tcp
+
+ufw --force enable
+
+# Configure the application as a systemd service.
+cat > /etc/systemd/system/intern-task-app.service <<'EOF'
+[Unit]
+Description=Atomity Intern Task Application
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+
+ExecStart=/usr/bin/docker run --rm --network host --name intern-task-app intern-task-app:local
+
+ExecStop=/usr/bin/docker stop -t 10 intern-task-app
+
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Reload systemd and start the application.
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# Verify the service is running.
+systemctl is-active intern-task-app.service
