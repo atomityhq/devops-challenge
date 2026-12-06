@@ -1,0 +1,20 @@
+[Unit]
+Description=intern-task-app container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+# Build on first start (and if the image is ever pruned); a no-op afterwards.
+ExecStartPre=/bin/sh -c 'docker image inspect intern-task-app:local >/dev/null 2>&1 || docker build -t intern-task-app:local /opt/intern-task-app'
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+# Host networking so the app binds directly on the host and ufw's INPUT rules
+# govern it. With -p, Docker's own NAT rules would bypass ufw entirely.
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --read-only intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
