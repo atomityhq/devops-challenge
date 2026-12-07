@@ -1,0 +1,84 @@
+#cloud-config
+
+users:
+  - default
+  - name: appadmin
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    lock_passwd: true
+
+package_update: true
+
+packages:
+  - docker.io
+  - ufw
+  - curl
+
+write_files:
+  - path: /opt/intern-task-app/Dockerfile
+    owner: root:root
+    permissions: '0644'
+    encoding: b64
+    content: ${dockerfile_base64}
+
+  - path: /opt/intern-task-app/app/app.py
+    owner: root:root
+    permissions: '0644'
+    encoding: b64
+    content: ${app_source_base64}
+
+  - path: /etc/systemd/system/intern-task-app.service
+    owner: root:root
+    permissions: '0644'
+    content: |
+      [Unit]
+      Description=Atomity Python Application Container
+      Requires=docker.service
+      Wants=network-online.target
+      After=docker.service network-online.target ufw.service
+
+      [Service]
+      Type=simple
+      ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --cap-drop ALL --security-opt no-new-privileges --env PORT=${app_port} intern-task-app:local
+      ExecStop=/usr/bin/docker stop -t 10 intern-task-app
+      Restart=always
+      RestartSec=5
+      TimeoutStopSec=30
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/bootstrap-intern-task
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+
+      # Configure the firewall on the dedicated EC2 host.
+      ufw --force reset
+      ufw default deny incoming
+      ufw default allow outgoing
+      ufw default deny routed
+      ufw allow ${app_port}/tcp
+      ufw --force enable
+
+      # Start Docker and enable it at boot.
+      systemctl enable --now docker.service
+
+      # Build the original Task 1 application.
+      docker build -t intern-task-app:local /opt/intern-task-app
+
+      # Start and enable the application service.
+      systemctl daemon-reload
+      systemctl enable --now intern-task-app.service
+      systemctl is-active --quiet intern-task-app.service
+
+      # Verify that the application responds.
+      test "$(curl --retry 10 --retry-connrefused --retry-delay 2 --max-time 5 -fsS http://127.0.0.1:${app_port}/healthz)" = "ok"
+      test "$(curl -fsS http://127.0.0.1:${app_port}/)" = "hello from intern-task"
+
+runcmd:
+  - [bash, /usr/local/sbin/bootstrap-intern-task]
