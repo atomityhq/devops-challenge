@@ -1,0 +1,17 @@
+# Terraform provider cache
+.terraform/
+
+# Terraform state files
+*.tfstate
+*.tfstate.*
+
+# Crash logs
+crash.log
+crash.*.log
+
+# Local variable values
+*.tfvars
+*.tfvars.json
+
+# Saved Terraform plans
+*.tfplan

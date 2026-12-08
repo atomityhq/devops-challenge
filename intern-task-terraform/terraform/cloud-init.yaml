@@ -1,0 +1,96 @@
+
+#cloud-config
+# Keep the default AMI user and create a non-root admin user.
+# Passwordless sudo is required by the challenge.
+
+users:
+  - default
+  - name: appadmin
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+
+# INSTALL REQUIRED PACKAGES
+package_update: true
+
+packages:
+  - docker.io
+  - git
+  - ufw
+
+
+# CREATE THE SYSTEMD SERVICE
+write_files:
+  - path: /etc/systemd/system/intern-task-app.service
+    permissions: '0644'
+    content: |
+      [Unit]
+      # Start only after Docker is available.
+      Description=Intern Task Python Application
+      Requires=docker.service
+      After=docker.service
+
+      [Service]
+      # Keep the application running and restart on failure.
+      Type=simple
+      Restart=always
+      RestartSec=5
+
+      # Remove an existing container with the same name.
+      # The leading '-' ignores errors if no container exists.
+      ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+
+      # Run the Task 1 application on port 5000.
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host -e PORT=${app_port} intern-task-app:latest
+
+      # Stop the container when the service stops.
+      ExecStop=/usr/bin/docker stop intern-task-app
+
+      [Install]
+      # Allow the service to start during normal system boot.
+      WantedBy=multi-user.target
+
+
+# APPLICATION SETUP AND STARTUP
+
+runcmd:
+  # Create a directory for the application source.
+  - mkdir -p /opt/intern-task
+
+  # Clone the Task 2 branch, which includes the Task 1 Dockerfile.
+  - git clone --branch feature/intern-task-terraform https://github.com/sumi9518/devops-challenge.git /opt/intern-task
+
+
+  # Ensure the Docker daemon is running before building the image.
+  - systemctl enable --now docker
+
+  # Build the image using the original Task 1 Dockerfile.
+  - docker build -t intern-task-app:latest /opt/intern-task/intern-task-app
+
+  # Reload systemd to recognize the newly created service.
+  - systemctl daemon-reload
+
+  # Enable automatic application startup after reboot.
+  - systemctl enable intern-task-app.service
+
+  # Start the Docker application immediately.
+  - systemctl start intern-task-app.service
+
+
+  #  CONFIGURE THE HOST FIREWALL
+  
+  # Deny incoming connections by default.
+  - ufw default deny incoming
+
+  # Allow outgoing connections for updates and downloads.
+  - ufw default allow outgoing
+
+  # Allow SSH only from the same restricted CIDR as the AWS Security Group.
+  - ufw allow from ${ssh_allowed_cidr} to any port 22 proto tcp
+
+  # Allow HTTP traffic to the Python application on port 5000.
+  - ufw allow ${app_port}/tcp
+
+  # Enable the firewall without interactive confirmation.
+  - ufw --force enable
