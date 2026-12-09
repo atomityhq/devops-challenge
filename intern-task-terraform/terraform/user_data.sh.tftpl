@@ -1,0 +1,120 @@
+
+#!/bin/bash
+set -euxo pipefail
+
+# Install required packages based on the Amazon Linux version
+if command -v dnf >/dev/null 2>&1; then
+    # Amazon Linux 2023
+    dnf update -y
+    dnf install -y docker firewalld sudo iptables-nft
+elif command -v amazon-linux-extras >/dev/null 2>&1; then
+    # Amazon Linux 2
+    yum update -y
+    amazon-linux-extras install docker -y
+    yum install -y firewalld sudo iptables
+else
+    echo "Unsupported operating system"
+    exit 1
+fi
+
+# Create a non-root user with passwordless sudo
+useradd --create-home --shell /bin/bash devops
+
+echo "devops ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/devops
+chmod 0440 /etc/sudoers.d/devops
+visudo -cf /etc/sudoers.d/devops
+
+# Start Docker
+systemctl enable --now docker
+
+# Prepare the application build context
+mkdir -p /opt/intern-task-app/app
+
+echo '${dockerfile_b64}' | base64 -d > /opt/intern-task-app/Dockerfile
+echo '${app_py_b64}' | base64 -d > /opt/intern-task-app/app/app.py
+
+# Build the actual application image from Task 1
+docker build -t intern-task-app:local /opt/intern-task-app
+
+# Configure the host firewall
+systemctl enable --now firewalld
+
+firewall-cmd --permanent --zone=public --set-target=DROP
+firewall-cmd --permanent --zone=public --add-service=ssh
+firewall-cmd --permanent --zone=public --add-port=${app_port}/tcp
+firewall-cmd --reload
+
+
+# Configure Docker's forwarded traffic firewall
+cat > /usr/local/sbin/configure-docker-firewall.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+
+PUBLIC_INTERFACE=$(ip -o -4 route show default | awk '{print $5; exit}')
+
+if [ -z "$PUBLIC_INTERFACE" ]; then
+    echo "Could not determine the public network interface"
+    exit 1
+fi
+
+# Allow established inbound connections
+iptables -C DOCKER-USER -i "$PUBLIC_INTERFACE" \
+    -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null ||
+iptables -I DOCKER-USER 1 -i "$PUBLIC_INTERFACE" \
+    -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+# Allow new inbound connections only to the application port
+iptables -C DOCKER-USER -i "$PUBLIC_INTERFACE" \
+    -p tcp --dport ${app_port} -j ACCEPT 2>/dev/null ||
+iptables -I DOCKER-USER 2 -i "$PUBLIC_INTERFACE" \
+    -p tcp --dport ${app_port} -j ACCEPT
+
+# Drop other inbound forwarded traffic from the public interface
+iptables -C DOCKER-USER -i "$PUBLIC_INTERFACE" -j DROP 2>/dev/null ||
+iptables -I DOCKER-USER 3 -i "$PUBLIC_INTERFACE" -j DROP
+SCRIPT
+
+chmod 0755 /usr/local/sbin/configure-docker-firewall.sh
+
+
+
+# Apply Docker firewall rules after Docker creates its chains
+cat > /etc/systemd/system/intern-task-firewall.service <<'SERVICE'
+[Unit]
+Description=Restrict Docker forwarded traffic
+Requires=docker.service
+After=docker.service
+Before=intern-task-app.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/configure-docker-firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+# Create the application container service
+cat > /etc/systemd/system/intern-task-app.service <<'SERVICE'
+[Unit]
+Description=Intern Task Application Container
+Requires=docker.service intern-task-firewall.service
+After=docker.service intern-task-firewall.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --name intern-task-app -p ${app_port}:${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+ExecStopPost=-/usr/bin/docker rm -f intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+# Enable firewall rules and application service
+systemctl daemon-reload
+systemctl enable --now intern-task-firewall.service
+systemctl enable --now intern-task-app.service
