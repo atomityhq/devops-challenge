@@ -1,3 +1,4 @@
+
 import http.server
 import os
 
@@ -5,11 +6,13 @@ PORT = int(os.environ.get("PORT", "5000"))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+
     def do_GET(self):
         if self.path == "/healthz":
             body = b"ok\n"
         else:
             body = b"hello from intern-task\n"
+
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
