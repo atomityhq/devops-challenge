@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+
+# Install the tools needed on an Ubuntu instance.
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io ufw sudo
+systemctl enable --now docker
+
+# Create the non-root operator account required by the challenge.
+id -u appops >/dev/null 2>&1 || useradd --create-home --shell /bin/bash appops
+echo 'appops ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/appops
+chmod 0440 /etc/sudoers.d/appops
+visudo -cf /etc/sudoers.d/appops
+
+# Rebuild the same image that was tested locally.
+install -d /opt/intern-task/app
+echo '${dockerfile_b64}' | base64 --decode > /opt/intern-task/Dockerfile
+echo '${app_py_b64}' | base64 --decode > /opt/intern-task/app/app.py
+docker build -t intern-task-app:local /opt/intern-task
+
+# Allow incoming application traffic on the host.
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow ${app_port}/tcp
+ufw --force enable
+
+# Let systemd start the container at boot and restart it after failures.
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+
+Description=Intern task Python application
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --env PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
