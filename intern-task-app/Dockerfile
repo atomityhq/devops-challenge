@@ -1,0 +1,14 @@
+FROM python:3.13-slim
+
+WORKDIR /app
+
+ENV PORT=5000
+ENV PYTHONUNBUFFERED=1
+
+COPY --chown=10001:10001 app/app.py .
+
+USER 10001:10001
+
+EXPOSE 5000
+
+CMD ["python", "app.py"]
