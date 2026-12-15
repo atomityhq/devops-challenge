@@ -1,0 +1,84 @@
+
+#!/bin/bash
+set -euo pipefail
+
+APP_PORT="${app_port}"
+SSH_CIDR="${ssh_cidr}"
+
+APP_DIR="/opt/intern-task-app"
+APP_USER="appops"
+IMAGE_NAME="intern-task-app:local"
+
+# Install required packages before configuring sudo.
+dnf install -y docker firewalld sudo
+
+# Create a non-root administrative user.
+if ! id "$APP_USER" >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash "$APP_USER"
+fi
+
+usermod -aG wheel "$APP_USER"
+
+# Configure passwordless sudo.
+cat > /etc/sudoers.d/appops <<'SUDOERS'
+appops ALL=(ALL) NOPASSWD:ALL
+SUDOERS
+
+chmod 0440 /etc/sudoers.d/appops
+visudo -cf /etc/sudoers.d/appops
+
+# Start Docker.
+systemctl enable --now docker
+
+# Restore the actual Task 1 application files.
+mkdir -p "$APP_DIR/app"
+
+printf '%s' '${dockerfile_b64}' | base64 --decode > "$APP_DIR/Dockerfile"
+printf '%s' '${app_py_b64}' | base64 --decode > "$APP_DIR/app/app.py"
+
+# Build the actual Task 1 application image.
+docker build -t "$IMAGE_NAME" "$APP_DIR"
+
+# Configure the host firewall.
+systemctl enable --now firewalld
+
+firewall-cmd --set-default-zone=public
+firewall-cmd --permanent --set-default-zone=public
+firewall-cmd --permanent --zone=public --set-target=DROP
+
+# Remove default inbound services.
+firewall-cmd --permanent --zone=public --remove-service=ssh || true
+firewall-cmd --permanent --zone=public --remove-service=dhcpv6-client || true
+
+# Allow SSH only from the trusted CIDR.
+firewall-cmd --permanent --zone=public \
+    --add-rich-rule="rule family=ipv4 source address=$SSH_CIDR port port=22 protocol=tcp accept"
+
+# Allow application traffic.
+firewall-cmd --permanent --zone=public \
+    --add-port="$APP_PORT/tcp"
+
+firewall-cmd --reload
+
+# Create a systemd service for the application container.
+cat > /etc/systemd/system/intern-task-app.service <<EOF
+[Unit]
+Description=Intern Task Application Container
+Requires=docker.service
+After=docker.service firewalld.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host -e PORT=$APP_PORT $IMAGE_NAME
+ExecStop=/usr/bin/docker stop --time 10 intern-task-app
+ExecStopPost=-/usr/bin/docker rm -f intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Enable and start the application.
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
