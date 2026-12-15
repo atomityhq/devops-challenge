@@ -4,15 +4,30 @@ on:
   pull_request:
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/**" # the module embeds the app's Dockerfile and source
+      - ".github/workflows/intern-task-terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    # The Terraform code is not at the repo root, so every step must run here.
+    defaults:
+      run:
+        working-directory: intern-task-terraform/terraform
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +37,11 @@ jobs:
 
       - name: Format check
         run: terraform fmt -check -recursive
+
+      # validate needs the provider schemas, which only `init` downloads.
+      # No backend: nothing is ever deployed or stored.
+      - name: Init
+        run: terraform init -backend=false -input=false
 
       - name: Validate
         run: terraform validate
