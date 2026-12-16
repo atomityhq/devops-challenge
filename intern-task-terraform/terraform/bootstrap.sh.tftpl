@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+useradd --create-home --shell /bin/bash appadmin
+install -m 0440 /dev/stdin /etc/sudoers.d/appadmin <<'SUDOERS'
+appadmin ALL=(ALL) NOPASSWD:ALL
+SUDOERS
+
+apt-get update
+apt-get install -y docker.io ufw
+ufw default deny incoming
+ufw allow ${app_port}/tcp
+ufw --force enable
+
+app_dir=/opt/intern-task-app
+install -d "$app_dir/app"
+base64 --decode > "$app_dir/Dockerfile" <<'DOCKERFILE'
+${dockerfile_base64}
+DOCKERFILE
+base64 --decode > "$app_dir/app/app.py" <<'APP'
+${app_base64}
+APP
+
+systemctl enable --now docker.service
+docker build --tag intern-task-app:local "$app_dir"
+
+# Host networking lets UFW filter traffic to the container's listening port.
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+Description=Intern task app container
+Requires=docker.service ufw.service
+After=docker.service ufw.service
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm --force intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --env PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
