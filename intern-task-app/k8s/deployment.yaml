@@ -12,6 +12,7 @@ spec:
       labels:
         app: intern-task-app
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: app
           image: intern-task-app:local
@@ -24,6 +25,13 @@ spec:
               containerPort: 5000
           securityContext:
             runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
           resources:
             requests:
               cpu: 25m
@@ -35,11 +43,13 @@ spec:
             httpGet:
               path: /healthz
               port: http
+            initialDelaySeconds: 2
             periodSeconds: 5
             timeoutSeconds: 2
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
+            initialDelaySeconds: 2
             periodSeconds: 10
             timeoutSeconds: 2

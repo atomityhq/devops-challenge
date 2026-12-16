@@ -3,11 +3,10 @@ kind: Service
 metadata:
   name: intern-task-app
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: intern-task-app
   ports:
     - name: http
       port: 80
       targetPort: http
-      nodePort: 30080
