@@ -9,7 +9,5 @@ COPY app/app.py ./app.py
 USER 10001:10001
 
 ARG PORT=5000
-ENV PORT=${PORT}
-EXPOSE ${PORT}
 
 CMD ["python","app.py"]
