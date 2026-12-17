@@ -1,0 +1,74 @@
+#cloud-config
+users:
+  - default
+  - name: appoperator
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+
+package_update: true
+packages:
+  - docker.io
+  - nftables
+
+write_files:
+  - path: /opt/intern-task-app/Dockerfile
+    encoding: b64
+    content: ${dockerfile}
+  - path: /opt/intern-task-app/app/app.py
+    encoding: b64
+    content: ${app_source}
+  - path: /etc/intern-task-firewall.nft
+    content: |
+      add table inet intern_task
+      flush table inet intern_task
+      table inet intern_task {
+        chain input {
+          type filter hook input priority -10; policy drop;
+          iifname "lo" accept
+          ct state established,related accept
+          udp sport 67 udp dport 68 accept
+          tcp dport ${app_port} accept
+        }
+
+        chain forward {
+          type filter hook forward priority -10; policy drop;
+          ct state established,related accept
+          iifname "docker0" accept
+          oifname "docker0" ct status dnat tcp dport ${app_port} accept
+        }
+      }
+  - path: /etc/systemd/system/intern-task-firewall.service
+    content: |
+      [Unit]
+      Description=Firewall for the intern task app
+      After=nftables.service
+      Before=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/intern-task-firewall.nft
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/systemd/system/intern-task-app.service
+    content: |
+      [Unit]
+      Description=Intern task app container
+      Requires=docker.service intern-task-firewall.service
+      After=docker.service intern-task-firewall.service
+
+      [Service]
+      ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app --publish ${app_port}:${app_port} intern-task-app:local
+      ExecStop=/usr/bin/docker stop --time 10 intern-task-app
+      Restart=on-failure
+      RestartSec=5
+      TimeoutStopSec=20
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [bash, -ec, 'systemctl daemon-reload; systemctl enable --now intern-task-firewall.service; systemctl enable --now docker.service; docker build -t intern-task-app:local /opt/intern-task-app; systemctl enable --now intern-task-app.service']
