@@ -61,4 +61,4 @@ run "reject_world_open_ssh" {
   }
 
   expect_failures = [var.ssh_cidr]
-  }
+}
