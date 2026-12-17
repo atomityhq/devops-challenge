@@ -26,4 +26,4 @@ provider "registry.terraform.io/hashicorp/aws" {
     "zh:d53a94ecdb6b68a8dc19ec6e16ba2d4c2acde575af254d1b8b80143e57c76abf",
     "zh:e7cb8c1770c6f87c5ce1d3e28b838380bb8e5296dd03034b796168de8be1c7ec",
   ]
-  }
+}
