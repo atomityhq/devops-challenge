@@ -1,0 +1,72 @@
+
+#!/bin/bash
+
+set -euxo pipefail
+
+
+if ! id devops >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash --groups sudo devops
+fi
+
+echo "devops ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/devops
+chmod 0440 /etc/sudoers.d/devops
+
+
+apt-get update
+
+apt-get install -y docker.io ufw
+
+systemctl enable docker
+systemctl start docker
+
+
+ufw --force reset
+
+ufw default deny incoming
+ufw default allow outgoing
+
+ufw allow from ${ssh_allowed_cidr} to any port 22 proto tcp
+ufw allow ${app_port}/tcp
+
+ufw --force enable
+
+
+mkdir -p /opt/intern-task-app/app
+
+
+echo '${dockerfile_b64}' | base64 --decode > /opt/intern-task-app/app/Dockerfile
+
+echo '${app_source_b64}' | base64 --decode > /opt/intern-task-app/app/app.py
+
+
+docker build \
+    -t intern-task-app:local \
+    /opt/intern-task-app/app
+
+
+
+cat > /etc/systemd/system/intern-task-app.service <<'EOF'
+[Unit]
+Description=Intern Task Application Container
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --name intern-task-app --network host intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+ExecStopPost=-/usr/bin/docker rm -f intern-task-app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+
+systemctl daemon-reload
+
+systemctl enable intern-task-app.service
+
+systemctl start intern-task-app.service
