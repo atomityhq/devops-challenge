@@ -16,6 +16,10 @@ on:
       - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
 
+# The job only reads the repo.
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
