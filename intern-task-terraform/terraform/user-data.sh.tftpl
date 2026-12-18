@@ -1,0 +1,72 @@
+
+#!/bin/bash
+set -euxo pipefail
+
+exec > >(tee -a /var/log/user-data.log) 2>&1
+
+APP_USER="devops"
+APP_DIR="/opt/intern-task-app"
+APP_PORT="${app_port}"
+
+apt-get update
+apt-get install -y docker.io ufw
+
+systemctl enable --now docker
+
+# Create non-root user
+if ! id "$APP_USER" >/dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash "$APP_USER"
+fi
+
+usermod -aG sudo,docker "$APP_USER"
+
+# Passwordless sudo
+echo "$APP_USER ALL=(ALL) NOPASSWD:ALL" \
+    > /etc/sudoers.d/"$APP_USER"
+
+chmod 0440 /etc/sudoers.d/"$APP_USER"
+visudo -cf /etc/sudoers.d/"$APP_USER"
+
+# Application files
+# Application files
+mkdir -p "$APP_DIR/app"
+
+echo '${dockerfile_b64}' | base64 -d > "$APP_DIR/Dockerfile"
+echo '${app_py_b64}' | base64 -d > "$APP_DIR/app/app.py"
+
+cd "$APP_DIR"
+
+# Build the actual assignment application
+docker build -t intern-task-app:latest .
+
+# Systemd service
+cat > /etc/systemd/system/intern-task-app.service <<EOF
+[Unit]
+Description=Atomity Intern Task Application
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --name intern-task-app --rm -p 0.0.0.0:${app_port}:${app_port} -e PORT=${app_port} intern-task-app:latest
+ExecStop=/usr/bin/docker stop intern-task-app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# Host firewall
+ufw --force reset
+ufw default deny incoming
+ufw default allow outgoing
+
+ufw allow from '${ssh_cidr}' to any port 22 proto tcp
+ufw allow "${app_port}/tcp"
+
+ufw --force enable
