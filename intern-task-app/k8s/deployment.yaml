@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: intern-task-app
+  labels:
+    app: intern-task-app
+spec:
+  # Two pods, so one failing its readiness probe does not empty the Service.
+  replicas: 2
+  selector:
+    matchLabels:
+      app: intern-task-app
+  template:
+    metadata:
+      labels:
+        app: intern-task-app
+    spec:
+      # The app never talks to the Kubernetes API.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: intern-task-app
+          image: intern-task-app:local
+          # The image only exists on the node (kind load). With Never, a
+          # missing image fails at once with ErrImageNeverPull instead of
+          # retrying a registry that does not have it (ImagePullBackOff).
+          imagePullPolicy: Never
+          ports:
+            # Must match ENV PORT in the Dockerfile. PORT is deliberately not
+            # set here, so the Dockerfile stays the only place it is defined.
+            - name: http
+              containerPort: 8080
+          # The server is single-threaded: one stuck connection blocks every
+          # request, /healthz included. Readiness takes the pod out of the
+          # Service after ~10s; liveness restarts it after ~30s.
+          # The app takes ~0.35s to start listening; a probe at 0s gets
+          # "connection refused", hence the 2s initial delay.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # Measured at ~15MiB. No CPU limit: throttling would only add
+          # latency; the memory limit guards against a leak.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
