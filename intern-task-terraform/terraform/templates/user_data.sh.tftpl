@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+# 1. Create non-root user with passwordless sudo
+if ! id -u deploy >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash --groups sudo deploy
+fi
+echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy
+chmod 0440 /etc/sudoers.d/deploy
+
+# 2. Install Docker and UFW
+apt-get update -y
+apt-get install -y ca-certificates curl docker.io ufw
+systemctl enable --now docker
+usermod -aG docker deploy
+
+# 3. Materialize intern-task-app Dockerfile and source from this repo
+mkdir -p /opt/intern-task-app/app
+echo "${dockerfile_b64}" | base64 -d > /opt/intern-task-app/Dockerfile
+echo "${app_py_b64}" | base64 -d > /opt/intern-task-app/app/app.py
+chown -R deploy:deploy /opt/intern-task-app
+
+# 4. Build the exact intern-task-app image
+docker build -t intern-task-app:local /opt/intern-task-app
+
+# 5. Create and start a systemd-managed container service (survives reboot)
+cat <<'EOF' > /etc/systemd/system/intern-task-app.service
+[Unit]
+Description=intern-task-app Docker Container
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app -p ${app_port}:${app_port} -e PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop -t 10 intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# 6. Configure host firewall (default deny; allow only app port and restricted SSH)
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow "${app_port}/tcp" comment "intern-task-app"
+ufw allow from "${ssh_cidr}" to any port 22 proto tcp comment "Restricted SSH"
+ufw --force enable
