@@ -1,0 +1,7 @@
+k8s/
+README.md
+.git
+.gitignore
+__pycache__/
+*.pyc
+.venv/
