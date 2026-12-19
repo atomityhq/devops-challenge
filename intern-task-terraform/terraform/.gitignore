@@ -1,0 +1,17 @@
+# Downloaded Terraform providers
+.terraform/
+
+# Terraform state files
+*.tfstate
+*.tfstate.*
+
+# Saved plan files
+*.tfplan
+
+# Terraform crash logs
+crash.log
+crash.*.log
+
+# Local variable values
+*.tfvars
+*.tfvars.json
