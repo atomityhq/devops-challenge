@@ -1,0 +1,67 @@
+#!/bin/bash
+
+# Stop if any command fails
+set -euo pipefail
+
+# Create a non-root user
+if ! id appuser >/dev/null 2>&1; then
+    useradd -m -s /bin/bash appuser
+fi
+
+# Give the user passwordless sudo access
+echo "appuser ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/appuser
+chmod 0440 /etc/sudoers.d/appuser
+visudo -cf /etc/sudoers.d/appuser
+
+# Install Docker and firewall
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io ufw
+
+# Start Docker and enable it after reboot
+systemctl enable --now docker
+
+# Create application directory
+mkdir -p /opt/intern-task-app/app
+
+# Recreate the original Task 1 Dockerfile
+printf '%s' '${dockerfile_b64}' | base64 -d \
+    > /opt/intern-task-app/Dockerfile
+
+# Recreate the original Python application
+printf '%s' '${app_b64}' | base64 -d \
+    > /opt/intern-task-app/app/app.py
+
+# Build the Docker image
+cd /opt/intern-task-app
+docker build -t intern-task-app:local .
+
+# Configure the host firewall
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow ${app_port}/tcp
+ufw --force enable
+
+# Create a systemd service for our application
+cat > /etc/systemd/system/intern-task-app.service <<'EOF'
+[Unit]
+Description=Intern Task Python Docker Application
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host -e PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Register and start the application service
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
