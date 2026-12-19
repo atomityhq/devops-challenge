@@ -1,0 +1,55 @@
+#cloud-config
+
+users:
+  - default 
+  - name: appcapitan
+    groups: sudo, users
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: true
+    shell: /bin/bash
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - git
+  - ssh
+  - docker.io
+  - ufw
+
+write_files:
+  - path: /etc/systemd/system/intern-task-app.service  
+    permissions: '0644'
+    content: |
+      [Unit]
+      # start after docker is available
+      Requires=docker.service
+      After=docker.service
+      [Service]
+      # app restarts on failure
+      Type=simple
+      Restart=always
+      RestartSec=3
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host -e PORT=${app_port} intern-task-app:local
+      ExecStop=/usr/bin/docker stop intern-task-app
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  # clone intern app from garrotini branch PR:
+  - sudo mkdir -p /opt/app
+  - sudo git clone --branch intern-task-app https://github.com/garrotini/devops-challenge.git /opt/app
+  # enable docker; build image
+  - sudo systemctl enable --now docker
+  - sudo docker build -t intern-task-app:local /opt/app/intern-task-app
+  # systemctl reload daelons, enable newly created service
+  - sudo systemctl daemon-reload
+  - sudo systemctl enable --now intern-task-app.service
+  # primary ufw setup: deny incoming connections by default; allow outgoing connections
+  - sudo ufw default deny incoming
+  - sudo ufw default allow outgoing
+  # ufw: allow external traffic to {app_port} 
+  - sudo ufw allow ${app_port}/tcp
+  # enable ufw forcefully
+  - sudo ufw --force enable
+
