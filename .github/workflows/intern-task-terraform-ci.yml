@@ -4,15 +4,30 @@ on:
   pull_request:
     paths:
       - "intern-task-terraform/**"
+      # The module embeds the app's Dockerfile and source with file(), so a
+      # change there changes what the module renders.
+      - "intern-task-app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
+
+# The jobs only read the repo.
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # The module lives here, not at the repo root. At the root there are
+        # no .tf files, so validate passes without checking anything.
+        working-directory: intern-task-terraform/terraform
     steps:
       - uses: actions/checkout@v4
 
@@ -23,5 +38,42 @@ jobs:
       - name: Format check
         run: terraform fmt -check -recursive
 
+      # validate needs the providers installed. No backend: CI never touches
+      # state.
+      - name: Init
+        run: terraform init -backend=false -input=false
+
       - name: Validate
         run: terraform validate
+
+  # The README's check, automated: apply, change something, plan again. It
+  # runs against moto (a local AWS API emulator) and the test file sets its
+  # own variables, so it needs no AWS account and no TF_VAR_*.
+  test:
+    needs: validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: intern-task-terraform/terraform
+    services:
+      moto:
+        image: motoserver/moto:5.2.7@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+        ports:
+          - 5000:5000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.0"
+
+      - name: Init
+        run: terraform init -backend=false -input=false
+
+      - name: Wait for moto
+        run: curl -sf --retry 15 --retry-all-errors --retry-delay 1 -o /dev/null http://localhost:5000/moto-api/
+
+      # Fails if a later plan would replace the instance or rewrite its
+      # user_data (tests/no_replacement.tftest.hcl).
+      - name: Test
+        run: terraform test
