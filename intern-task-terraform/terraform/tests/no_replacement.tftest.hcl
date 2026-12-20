@@ -8,7 +8,7 @@
 #   docker run -d --name moto -p 5000:5000 motoserver/moto:5.2.7
 #   terraform init && terraform test
 #
-# Not part of CI, which only runs fmt and validate.
+# CI runs the same thing, with moto as a service container.
 
 provider "aws" {
   region     = "eu-central-1"
