@@ -37,8 +37,9 @@ run "create" {
   command = apply
 }
 
-# Something unrelated changes. Only the SSH rule should change; the instance
-# keeps its id (an unknown id in the plan means it would be replaced).
+# Something unrelated to user_data changes. The SG rule and the instance's
+# SshCidr tag change in place; the instance keeps its id (an unknown id in the
+# plan means it would be replaced).
 run "change_ssh_cidr" {
   command = plan
 
@@ -49,6 +50,12 @@ run "change_ssh_cidr" {
   assert {
     condition     = aws_instance.app.id == run.create.instance_id
     error_message = "Changing ssh_cidr would replace the instance."
+  }
+
+  # The tag is how the new CIDR reaches ufw on the running instance.
+  assert {
+    condition     = aws_instance.app.tags["SshCidr"] == "198.51.100.0/24"
+    error_message = "The new ssh_cidr would not reach the instance's SshCidr tag."
   }
 }
 

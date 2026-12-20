@@ -48,16 +48,55 @@ write_files:
 
       [Install]
       WantedBy=multi-user.target
+  # SSH is allowed only from the instance's SshCidr tag, which Terraform sets
+  # from ssh_cidr. A tag can change on a running instance; user_data can't.
+  - path: /usr/local/sbin/ssh-cidr-sync
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      imds=http://169.254.169.254/latest
+      token=$(curl -sf -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" "$imds/api/token")
+      want=$(curl -sf -H "X-aws-ec2-metadata-token: $token" "$imds/meta-data/tags/instance/SshCidr")
+      have=$(cat /var/lib/ssh-cidr 2>/dev/null || true)
+      # New rule first. If anything above failed, the script has already
+      # exited and the old rule is untouched, so SSH is never locked out.
+      ufw allow from "$want" to any port 22 proto tcp >/dev/null
+      if [ -n "$have" ] && [ "$have" != "$want" ]; then
+        ufw delete allow from "$have" to any port 22 proto tcp >/dev/null
+      fi
+      echo "$want" > /var/lib/ssh-cidr
+  - path: /etc/systemd/system/ssh-cidr-sync.service
+    content: |
+      [Unit]
+      Description=Allow SSH in ufw from the SshCidr tag
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/ssh-cidr-sync
+  - path: /etc/systemd/system/ssh-cidr-sync.timer
+    content: |
+      [Unit]
+      Description=Re-read the SshCidr tag every minute
+
+      [Timer]
+      OnBootSec=1min
+      OnUnitActiveSec=1min
+      # The default lets systemd run a timer up to a minute late.
+      AccuracySec=5s
+
+      [Install]
+      WantedBy=timers.target
 
 runcmd:
-  # Firewall first: deny incoming, then allow SSH before enabling so the
-  # session is never locked out, then the app port.
+  # Firewall first: deny incoming, allow SSH from the tag's CIDR before
+  # enabling, then the app port. Nothing else is reachable.
   - ufw default deny incoming
-  - ufw allow 22/tcp
+  - /usr/local/sbin/ssh-cidr-sync
   - ufw allow ${app_port}/tcp
   - ufw --force enable
   - systemctl daemon-reload
-  - systemctl enable --now intern-task-app.service
+  - systemctl enable --now intern-task-app.service ssh-cidr-sync.timer
   # Leave the result in /var/log/cloud-init-output.log. runcmd entries
   # already run in a sh script, so the loop needs no wrapper.
   - for i in $(seq 1 30); do curl -sf http://localhost:${app_port}/healthz && break; sleep 2; done; systemctl is-active intern-task-app

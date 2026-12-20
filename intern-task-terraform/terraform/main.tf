@@ -120,10 +120,12 @@ resource "aws_instance" "app" {
     ssh_public_key = var.ssh_public_key
   }), "\r\n", "\n")
 
-  # IMDSv2 only.
+  # IMDSv2 only. Tags are readable from instance metadata, so the instance
+  # can read SshCidr without credentials.
   metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required"
+    http_endpoint          = "enabled"
+    http_tokens            = "required"
+    instance_metadata_tags = "enabled"
   }
 
   # Same size as the Ubuntu AMI's snapshot; gp3 is cheaper than gp2.
@@ -133,7 +135,13 @@ resource "aws_instance" "app" {
     encrypted   = true
   }
 
-  tags = { Name = "intern-task-app" }
+  # SshCidr feeds ufw's SSH rule on the instance (see ssh-cidr-sync in the
+  # template). Tags update in place, so a new ssh_cidr reaches a running
+  # instance without touching user_data.
+  tags = {
+    Name    = "intern-task-app"
+    SshCidr = var.ssh_cidr
+  }
 
   # cloud-init installs packages and pulls the base image on first boot, so
   # the route to the internet must exist before the instance starts. Nothing
