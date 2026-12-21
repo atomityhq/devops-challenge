@@ -4,24 +4,36 @@ on:
   pull_request:
     paths:
       - "intern-task-terraform/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "intern-task-terraform/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: intern-task-terraform/terraform
     steps:
       - uses: actions/checkout@v4
 
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: "1.12.0"
+          terraform_version: "1.17.3"
 
       - name: Format check
         run: terraform fmt -check -recursive
+
+      # Downloads providers only; validate needs them and CI has no state.
+      - name: Init
+        run: terraform init -backend=false -input=false
 
       - name: Validate
         run: terraform validate
