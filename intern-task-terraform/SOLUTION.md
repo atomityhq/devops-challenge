@@ -83,3 +83,17 @@ properties, a tag update against mocked state, and rejection of unrestricted
 or invalid SSH CIDRs. State, plans, local variables and provider downloads are
 excluded from version control. The provider's credential/account/region skip
 flags permit fake-credential planning; no data sources call AWS.
+
+## Verification evidence
+
+[Passing isolated verification run](https://github.com/pranavt1wari/devops-challenge/actions/runs/50756275264)
+confirms Terraform 1.12.0 formatting, readonly-lockfile initialization,
+validation, a fake-credential plan with **7 to add, 0 to change, 0 to destroy**,
+and **4 passing tests**. The existing mocked-state tag-change plan reports
+**0 to add, 6 to change, 0 to destroy**, with the instance updated in place.
+The runner also verifies that rendered bootstrap embeds the exact source,
+fits within EC2's 16 KiB user-data limit and passes `bash -n`.
+
+Formatting, validation, planning and all four tests also passed locally on
+macOS. No AWS apply was performed and no actual EC2 boot, systemd reboot or
+host-firewall packet test is claimed; those require a real VM environment.

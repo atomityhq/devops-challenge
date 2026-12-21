@@ -52,3 +52,19 @@ docker run --rm -p 8080:8080 -e PORT=8080 intern-task-app:local
 
 The base-image tag receives upstream updates; for a production release,
 resolve and pin an approved multi-platform digest and automate its refresh.
+
+## Verification evidence
+
+[Passing isolated runtime run](https://github.com/pranavt1wari/devops-challenge/actions/runs/50756275264)
+uses kind v0.27.0 / Kubernetes v1.32.2 on an Ubuntu GitHub runner. It builds
+and loads the image, applies the unchanged manifests, waits for rollout,
+checks both exact HTTP response bodies through Service port-forwarding and
+confirms UID 10001. A real SIGSTOP from the node's ancestor PID namespace
+then freezes the server: readiness becomes false, liveness restarts the
+container, and readiness plus `/healthz` recover. The cluster is deleted
+at the end. The temporary verification workflow lives only on the fork's
+`codex/verify-devops-challenge` branch, outside the submission diff.
+
+The image also built locally on macOS ARM64. Local kind creation was blocked
+by exhausted disk space / Docker read-only storage, so the complete runtime
+sequence was executed on the disposable runner instead.
