@@ -79,3 +79,8 @@ docker build -t intern-task-app:local .
 docker run --rm -p 8080:8080 -e PORT=8080 intern-task-app:local
 curl localhost:8080/healthz
 ```
+
+## Submitted implementation
+
+See [SOLUTION.md](SOLUTION.md) for design choices, reproducible runtime checks,
+and verification evidence.

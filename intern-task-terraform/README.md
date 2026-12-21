@@ -131,3 +131,8 @@ Run this yourself before asking for review — CI does not. It only checks
 - A PR description that separates what was wrong with the pipeline from
   what you did in the Terraform itself — two different problems, treat
   them that way in the writeup.
+
+## Submitted implementation
+
+See [SOLUTION.md](SOLUTION.md) for the networking/bootstrap design, lifecycle
+tradeoff, CI repairs, and reproducible offline verification.

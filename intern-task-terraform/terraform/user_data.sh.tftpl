@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io ufw sudo
+id -u appops >/dev/null 2>&1 || useradd --create-home --shell /bin/bash appops
+printf 'appops ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/appops
+chmod 0440 /etc/sudoers.d/appops
+visudo -cf /etc/sudoers.d/appops
+
+install -d -m 0755 /opt/intern-task-app/app
+printf '%s' '${dockerfile}' | base64 --decode > /opt/intern-task-app/Dockerfile
+printf '%s' '${app_source}' | base64 --decode > /opt/intern-task-app/app/app.py
+
+# Host networking avoids Docker's published-port bypass of UFW INPUT rules.
+ufw default deny incoming
+ufw default deny routed
+ufw default allow outgoing
+ufw allow ${app_port}/tcp
+ufw --force enable
+systemctl enable --now docker
+/usr/bin/docker build -t intern-task-app:local /opt/intern-task-app
+
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+Description=Intern task application container
+Requires=docker.service
+After=docker.service network-online.target ufw.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --read-only --cap-drop ALL --security-opt no-new-privileges --memory 64m --cpus 0.5 --env PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop --time 10 intern-task-app
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
