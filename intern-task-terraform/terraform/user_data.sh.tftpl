@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euxo pipefail
+
+# 1. Non-root user with passwordless sudo
+useradd -m -s /bin/bash deploy
+echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy
+chmod 440 /etc/sudoers.d/deploy
+
+# 2. Install Docker and the firewall tool
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y docker.io ufw
+systemctl enable --now docker
+
+# 3. Put the real app source on the instance and build the image
+mkdir -p /opt/intern-task-app/app
+echo '${dockerfile_b64}' | base64 -d > /opt/intern-task-app/Dockerfile
+echo '${app_py_b64}' | base64 -d > /opt/intern-task-app/app/app.py
+docker build -t intern-task-app:local /opt/intern-task-app
+
+# 4. Run it as a systemd service (starts at boot, restarts on failure)
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+Description=intern-task-app container
+After=docker.service
+Requires=docker.service
+
+[Service]
+Restart=always
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app -p ${app_port}:${app_port} -e PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app
+
+# 5. Host firewall: deny everything inbound except the app port
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow ${app_port}/tcp
+ufw --force enable
