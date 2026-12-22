@@ -1,0 +1,20 @@
+[Unit]
+Description=intern-task-app container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
+# The first start builds the image, which can take a few minutes.
+TimeoutStartSec=600
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStartPre=/bin/sh -c 'docker image inspect intern-task-app:local >/dev/null 2>&1 || docker build -t intern-task-app:local /opt/intern-task-app'
+# Host networking so the host firewall, not Docker's own rules, decides
+# which ports are reachable.
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --read-only --cap-drop ALL --security-opt no-new-privileges intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
