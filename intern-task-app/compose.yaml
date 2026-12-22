@@ -1,0 +1,30 @@
+# Docker Compose configuration file for the intern-task-app
+services:
+  # Define the application service
+  app:
+    # Build the Docker image from the Dockerfile in the current directory
+    build: .
+
+    # Use the local image built from the Dockerfile
+    image: intern-task-app:local
+
+    # Expose the application on port 8080
+    ports:
+      - "8080:8080"
+    
+    # Run init process to help manage signals and reap child processes
+    init: true
+
+    # Make the container’s root filesystem read-only
+    read_only: true
+    
+    # Healthcheck configuration to ensure the application is running
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 3

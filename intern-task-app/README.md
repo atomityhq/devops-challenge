@@ -53,6 +53,23 @@ curl -sf localhost:8080/healthz   # expect: ok
 curl -sf localhost:8080/          # expect: hello from intern-task
 ```
 
+If you are using Podman instead of Docker, use the following commands. 
+Podman prefixes locally built images with localhost/, so the image is 
+retagged before loading it into the kind cluster.
+```bash
+podman build -t intern-task-app:local .
+kind create cluster --name intern-task
+podman tag localhost/intern-task-app:local docker.io/library/intern-task-app:local
+podman save -o /tmp/app.tar docker.io/library/intern-task-app:local
+kind load image-archive /tmp/app.tar --name intern-task
+kubectl apply -f k8s/
+kubectl rollout status deployment/intern-task-app --timeout=60s
+
+kubectl port-forward svc/intern-task-app 8080:80 &
+curl -sf localhost:8080/healthz   # expect: ok
+curl -sf localhost:8080/          # expect: hello from intern-task
+```
+
 Run this (or your own equivalent) before opening the PR — don't rely on
 the diff looking right by eye.
 

@@ -1,0 +1,19 @@
+# Kubernetes sevice configuration file for the intern-task-app application
+kind: Service
+apiVersion: v1
+
+# Metadata about the service
+metadata:
+  name: intern-task-app
+  labels:
+    app: intern-task-app
+
+# Specification of the desired behavior of the service
+spec:
+  type: ClusterIP
+  selector:
+    app: intern-task-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
