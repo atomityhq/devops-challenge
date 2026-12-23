@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euxo pipefail
+
+# Create a non-root administrator with passwordless sudo
+useradd --create-home --shell /bin/bash appadmin || true
+usermod -aG wheel appadmin
+echo 'appadmin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/appadmin
+chmod 0440 /etc/sudoers.d/appadmin
+
+# Install Docker and the host firewall
+yum update -y
+amazon-linux-extras install docker -y
+yum install -y firewalld
+
+systemctl enable --now docker
+systemctl enable --now firewalld
+
+# Reconstruct the actual application Docker build context
+mkdir -p /opt/intern-task-app/app
+
+echo '${dockerfile_b64}' | base64 -d > /opt/intern-task-app/Dockerfile
+echo '${app_py_b64}' | base64 -d > /opt/intern-task-app/app/app.py
+
+# Build the image from the Task 1 Dockerfile
+docker build -t intern-task-app:latest /opt/intern-task-app
+
+# Run the application as a systemd-managed container
+cat > /etc/systemd/system/intern-task-app.service <<'SERVICE'
+[Unit]
+Description=Intern Task Application Container
+Requires=docker.service
+After=docker.service
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --name intern-task-app --pull=never -p ${app_port}:${app_port} -e PORT=${app_port} intern-task-app:latest
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+SERVICE
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# Allow application traffic and SSH only from the approved CIDR
+firewall-cmd --permanent --set-default-zone=public
+firewall-cmd --permanent --remove-service=ssh || true
+firewall-cmd --permanent --add-port=${app_port}/tcp
+firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="${ssh_allowed_cidr}" service name="ssh" accept'
+firewall-cmd --reload
