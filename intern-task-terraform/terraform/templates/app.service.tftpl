@@ -1,0 +1,26 @@
+[Unit]
+Description=${name} container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# Keep retrying, e.g. if Docker Hub is unreachable during the first boot.
+StartLimitIntervalSec=0
+
+[Service]
+# Build once. After a reboot the image is already there, so starting the app
+# does not depend on Docker Hub.
+ExecStartPre=/bin/sh -c 'docker image inspect ${name}:local >/dev/null 2>&1 || docker build -t ${name}:local /opt/${name}'
+ExecStartPre=-/usr/bin/docker rm -f ${name}
+# Host network on purpose: ports published with -p are forwarded by Docker's own
+# iptables rules and bypass ufw. Here the app listens on the host, so the ufw
+# rule is really what opens the port.
+ExecStart=/usr/bin/docker run --rm --name ${name} --network host --read-only --cap-drop ALL --security-opt no-new-privileges ${name}:local
+ExecStop=-/usr/bin/docker stop ${name}
+Restart=always
+RestartSec=10
+TimeoutStartSec=600
+# Exit code of the app after a normal `docker stop` (SIGINT).
+SuccessExitStatus=130
+
+[Install]
+WantedBy=multi-user.target
