@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars and fill in ssh_cidr before planning.
+# ssh_cidr is the only variable with no default, on purpose.
+ssh_cidr = "203.0.113.10/32"
+
+# Everything below is optional; these are the defaults.
+# aws_region    = "us-east-1"
+# ami_id        = "ami-0e86e20dae9224db8"
+# instance_type = "t3.micro"
+# app_port      = 8080
+# app_user      = "intern"

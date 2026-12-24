@@ -1,0 +1,11 @@
+# Terraform working directory, local state and local var files - none of it
+# belongs in the repo. The lock file is left out on purpose: it records hashes
+# for the platform that ran `init`, so committing a Linux-only one breaks
+# `terraform init` on Windows (and vice versa) with a checksum error.
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example

@@ -1,27 +1,98 @@
 name: intern-task-terraform ci
 
+# Trigger fixes:
+#  * the workflow file itself is now in `paths`. Before, editing the pipeline
+#    never ran the pipeline, so a PR that fixed CI got no CI run at all - you
+#    could not prove your own fix worked.
+#  * `workflow_dispatch` is kept so it can be run by hand.
 on:
   pull_request:
     paths:
       - "intern-task-terraform/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "intern-task-terraform/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
+
+# Read-only token: this job only reads the checkout. Without this block the
+# token gets the repository default, which is often write.
+permissions:
+  contents: read
+
+env:
+  # Non-interactive Terraform. TF_INPUT stops any prompt from hanging the job
+  # until the 6h job limit; TF_IN_AUTOMATION keeps its advice out of the log.
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "0"
+  TF_CLI_ARGS: "-no-color"
+  # Fake credentials so the provider never tries (and never needs) a real AWS
+  # session. The provider's skip_* flags mean no API call is made either way.
+  AWS_ACCESS_KEY_ID: fake
+  AWS_SECRET_ACCESS_KEY: fake
+  AWS_DEFAULT_REGION: us-east-1
+
+# The Terraform code lives in intern-task-terraform/terraform, not at the repo
+# root. Every `run` step used to execute at the root, where there is no
+# configuration: `validate` had nothing to validate, and the fix for that is to
+# point the steps at the module - not to move the module.
+defaults:
+  run:
+    working-directory: intern-task-terraform/terraform
 
 jobs:
   validate:
+    name: fmt + validate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.12.0"
+          # The wrapper rewrites terraform's stdout and is known to swallow the
+          # non-zero exit code of `fmt -check`; with it on, a formatting failure
+          # can report as success. Turn it off and use real exit codes.
+          terraform_wrapper: false
 
-      - name: Format check
-        run: terraform fmt -check -recursive
+      - name: terraform fmt
+        # -check fails on unformatted files, -diff prints what is wrong so the
+        # log is actionable instead of just red.
+        run: terraform fmt -check -diff -recursive
 
-      - name: Validate
+      - name: terraform init
+        # `validate` cannot run before `init`: it needs the provider schema,
+        # which init downloads. This was the step that was simply missing.
+        # -backend=false because there is no remote state for this exercise and
+        # nothing here should ever be applied.
+        run: terraform init -backend=false -input=false
+
+      - name: terraform validate
         run: terraform validate
+
+  plan:
+    name: plan resolves (no AWS calls)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: validate
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.0"
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform init -backend=false -input=false
+
+      - name: terraform plan
+        # A plan is the only thing here that resolves the graph, so it catches
+        # things fmt/validate cannot: unknown variables, a bad templatefile
+        # reference, a resource argument that does not exist. ssh_cidr has no
+        # default on purpose, so CI supplies a throwaway RFC 5737 documentation
+        # address; the skip_* flags on the provider mean no AWS call is made.
+        run: terraform plan -input=false -lock=false -var="ssh_cidr=203.0.113.10/32"
