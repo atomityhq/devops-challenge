@@ -1,0 +1,161 @@
+#!/bin/bash
+# Cloud-init user_data for the intern-task-app host.
+#
+# Runs once, as root, at first boot. Everything here is idempotent enough to be
+# re-run by hand, and every step fails loudly: `set -e` means a failed step
+# aborts the boot instead of leaving a half-configured host that looks fine.
+set -euo pipefail
+
+LOG=/var/log/intern-task-app-bootstrap.log
+# Everything below, including command output, goes to the log as well as to
+# cloud-init's own log, so `sudo tail -f` on one file shows the whole story.
+exec > >(tee -a "$LOG") 2>&1
+
+APP_USER="${app_user}"
+APP_PORT="${app_port}"
+APP_DIR=/opt/intern-task-app
+
+export DEBIAN_FRONTEND=noninteractive
+
+echo "==> [1/8] non-root user with passwordless sudo: $APP_USER"
+if ! id -u "$APP_USER" >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash --comment "intern-task-app operator" "$APP_USER"
+fi
+printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$APP_USER" > /etc/sudoers.d/90-intern-task-app
+chmod 0440 /etc/sudoers.d/90-intern-task-app
+# A broken sudoers file locks the user out of sudo, so validate it immediately
+# instead of discovering it at first login.
+visudo -cf /etc/sudoers.d/90-intern-task-app
+
+echo "==> [2/8] base packages"
+apt-get update -y
+apt-get install -y --no-install-recommends ca-certificates curl iptables ufw
+
+echo "==> [3/8] Docker (official apt repository, not the distro's older docker.io)"
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+. /etc/os-release
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+  > /etc/apt/sources.list.d/docker.list
+apt-get update -y
+apt-get install -y --no-install-recommends \
+  docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+# `enable` is what makes the daemon come back after a reboot; `--now` starts it
+# for this boot. Both are needed - enable alone leaves nothing running now.
+systemctl enable --now docker.service
+docker version
+
+echo "==> [4/8] app source into $APP_DIR"
+# The Dockerfile and app.py arrive base64-encoded from Terraform (see main.tf).
+# Decoding them here means the shell never parses Python or Dockerfile syntax -
+# no quoting, no nested heredocs, nothing for a stray quote in the source to
+# break. These are byte-for-byte the files from intern-task-app/.
+install -d -m 0755 "$APP_DIR" "$APP_DIR/app"
+printf '%s' '${dockerfile_b64}' | base64 -d > "$APP_DIR/Dockerfile"
+printf '%s' '${app_py_b64}'     | base64 -d > "$APP_DIR/app/app.py"
+chown -R root:root "$APP_DIR"
+chmod 0644 "$APP_DIR/Dockerfile" "$APP_DIR/app/app.py"
+ls -l "$APP_DIR" "$APP_DIR/app"
+
+echo "==> [5/8] build the image the same way intern-task-app builds it"
+docker build -t intern-task-app:local "$APP_DIR"
+docker image inspect intern-task-app:local --format 'built {{.Id}} ({{.Size}} bytes)'
+
+echo "==> [6/8] systemd unit that owns the container"
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+Description=intern-task-app (containerized)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+# No start timeout: the first build can outlast systemd's 90s default.
+TimeoutStartSec=0
+TimeoutStopSec=20
+# Rebuild on every start so the unit always runs the image built from the source
+# in /opt, and clear any stale container from a previous boot first (`-` ignores
+# the "no such container" error on a clean first start).
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStartPre=/usr/bin/docker build -t intern-task-app:local /opt/intern-task-app
+# -e PORT keeps the container's listening port and the published port identical.
+ExecStart=/usr/bin/docker run --rm --name intern-task-app -e PORT=${app_port} -p ${app_port}:${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+# enable + start: enable is what survives the reboot, start is this boot.
+systemctl enable --now intern-task-app.service
+
+echo "==> [7/8] host firewall: default deny inbound, then only SSH and the app port"
+# ufw is the host firewall the task asks for. Reset first so the script is
+# idempotent and starts from a known state, then deny everything inbound and
+# punch exactly two holes. No `ufw disable`, no `allow from any to any`.
+ufw --force reset
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 22/tcp comment 'ssh'
+ufw allow "$APP_PORT"/tcp comment 'intern-task-app'
+ufw --force enable
+ufw status verbose
+
+echo "==> [8/8] close the Docker/ufw gap and verify"
+# Docker publishes container ports by writing its own iptables NAT/FORWARD rules,
+# which are evaluated before ufw's INPUT rules - so a published container port is
+# reachable even if ufw has no rule for it. That is a real gap in "ufw alone",
+# not a detail to leave to a comment. DOCKER-USER is the chain Docker documents
+# for user rules and it survives `systemctl restart docker`, so we use it to
+# allow only the app port through to containers and drop the rest. It lives in
+# its own unit because Docker recreates its chains on every start, so the rules
+# have to be re-applied after docker.service on every boot, not just once here.
+cat > /usr/local/sbin/intern-task-app-firewall.sh <<'FW'
+#!/bin/bash
+set -euo pipefail
+APP_PORT="$1"
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -F DOCKER-USER
+iptables -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+iptables -A DOCKER-USER -p tcp --dport "$APP_PORT" -j RETURN
+iptables -A DOCKER-USER -j DROP
+FW
+chmod 0755 /usr/local/sbin/intern-task-app-firewall.sh
+
+cat > /etc/systemd/system/intern-task-app-firewall.service <<'FWUNIT'
+[Unit]
+Description=Restrict Docker-published ports to the intern-task-app port
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/intern-task-app-firewall.sh ${app_port}
+[Install]
+WantedBy=multi-user.target
+FWUNIT
+
+systemctl daemon-reload
+systemctl enable --now intern-task-app-firewall.service
+
+# Wait for the app to answer, then prove it from the host itself.
+for i in $(seq 1 30); do
+  if curl -fsS "http://127.0.0.1:$APP_PORT/healthz" >/dev/null 2>&1; then
+    echo "==> app is answering on 127.0.0.1:$APP_PORT"
+    break
+  fi
+  [ "$i" = "30" ] && { echo "!! app did not answer on :$APP_PORT" >&2; exit 1; }
+  sleep 2
+done
+
+curl -sS "http://127.0.0.1:$APP_PORT/healthz"
+curl -sS "http://127.0.0.1:$APP_PORT/"
+systemctl --no-pager --full status intern-task-app.service || true
+docker ps
+echo "==> bootstrap complete"
+#test

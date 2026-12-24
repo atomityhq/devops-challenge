@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: intern-task-app
+  labels:
+    app: intern-task-app
+spec:
+  # ClusterIP is enough: the app is reached with `kubectl port-forward`, and a
+  # NodePort/LoadBalancer would need a cloud or an extra port on the host for no
+  # benefit on a local cluster.
+  type: ClusterIP
+  selector:
+    app: intern-task-app
+  ports:
+    - name: http
+      # Port 80 is the Service's own contract (the README asks for it); the app
+      # itself listens on 8080, so 80 -> targetPort 8080. Nothing needs root to
+      # bind 80 here: kube-proxy does the forwarding.
+      port: 80
+      targetPort: http
+      protocol: TCP
