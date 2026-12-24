@@ -1,27 +1,178 @@
+
+$workflowPath = "../../.github/workflows/intern-task-terraform-ci.yml"
+
+$workflow = @'
 name: intern-task-terraform ci
 
 on:
   pull_request:
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
+
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feature/**"
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
+
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
+    name: Terraform validation and plan
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 15
 
-      - uses: hashicorp/setup-terraform@v3
+    defaults:
+      run:
+        shell: bash
+        working-directory: intern-task-terraform/terraform
+
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      AWS_ACCESS_KEY_ID: "mock_access_key"
+      AWS_SECRET_ACCESS_KEY: "mock_secret_key"
+      AWS_EC2_METADATA_DISABLED: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.12.0"
+          terraform_wrapper: false
 
-      - name: Format check
+      - name: Terraform version
+        run: terraform version
+
+      - name: Terraform initialization
+        run: terraform init -input=false -lockfile=readonly
+
+      - name: Terraform format check
         run: terraform fmt -check -recursive
 
-      - name: Validate
-        run: terraform validate
+      - name: Terraform validation
+        run: terraform validate -no-color
+
+      - name: Prepare offline test variables
+        run: cp terraform.tfvars.example terraform.tfvars
+
+      - name: Verify bootstrap script
+        run: |
+          set -euo pipefail
+
+          terraform console -no-color \
+            <<< 'base64encode(local.bootstrap_user_data)' \
+            | tr -d '"' \
+            | base64 --decode > rendered-user-data.sh
+
+          bash -n rendered-user-data.sh
+
+          size=$(wc -c < rendered-user-data.sh)
+          echo "User data size: $size bytes"
+          test "$size" -le 16384
+
+          if grep -q $'\r' rendered-user-data.sh; then
+            echo "ERROR: CRLF line endings detected"
+            exit 1
+          fi
+
+          rm -f rendered-user-data.sh
+
+      - name: Terraform offline plan
+        run: |
+          terraform plan \
+            -refresh=false \
+            -input=false \
+            -no-color \
+            -var="offline_plan=true" \
+            -out=ci.tfplan
+
+      - name: Verify infrastructure plan
+        run: |
+          terraform show -json ci.tfplan > ci-plan.json
+
+          python3 - <<'PY'
+          import json
+
+          with open("ci-plan.json") as file:
+              plan = json.load(file)
+
+          expected_resources = {
+              "aws_vpc.main",
+              "aws_subnet.public",
+              "aws_internet_gateway.main",
+              "aws_route_table.public",
+              "aws_route_table_association.public",
+              "aws_security_group.app",
+              "aws_instance.app",
+          }
+
+          changes = plan["resource_changes"]
+
+          assert {r["address"] for r in changes} == expected_resources
+          assert all(r["change"]["actions"] == ["create"] for r in changes)
+
+          expected_outputs = {
+              "instance_id",
+              "public_ip",
+              "application_port",
+              "application_url",
+          }
+
+          assert set(plan["output_changes"]) == expected_outputs
+
+          ec2 = next(
+              r["change"]["after"]
+              for r in changes
+              if r["address"] == "aws_instance.app"
+          )
+
+          assert ec2["root_block_device"][0]["encrypted"]
+          assert ec2["metadata_options"][0]["http_tokens"] == "required"
+          assert ec2["associate_public_ip_address"]
+
+          print("PASS: All seven AWS resources verified")
+          print("PASS: All four Terraform outputs verified")
+          print("PASS: EC2 security configuration verified")
+          PY
+
+      - name: Cleanup temporary files
+        if: always()
+        run: |
+          rm -f terraform.tfvars
+          rm -f rendered-user-data.sh
+          rm -f ci.tfplan
+          rm -f ci-plan.json
+'@
+
+$fullPath = [System.IO.Path]::GetFullPath(
+    (Join-Path $PWD.Path $workflowPath)
+)
+
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+[System.IO.File]::WriteAllText(
+    $fullPath,
+    ($workflow.Replace("`r`n", "`n") + "`n"),
+    $utf8
+)
+
+Write-Host "[PASS] Workflow updated successfully" -ForegroundColor Green
+
+Select-String -Path $workflowPath -Pattern "working-directory"
+
+git diff -- $workflowPath
+
+git status --short

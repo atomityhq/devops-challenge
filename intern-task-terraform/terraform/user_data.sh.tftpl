@@ -1,0 +1,107 @@
+
+#!/bin/bash
+set -Eeuo pipefail
+
+# Record bootstrap output
+exec > >(tee -a /var/log/intern-task-bootstrap.log) 2>&1
+
+trap 'echo "Bootstrap failed at line $LINENO"' ERR
+
+echo "Starting application bootstrap"
+
+export DEBIAN_FRONTEND=noninteractive
+
+# 1. Install required packages
+apt-get update
+apt-get install -y \
+  docker.io \
+  sudo \
+  ufw \
+  curl \
+  ca-certificates
+
+# 2. Create non-root administrative user
+if ! id "${admin_username}" >/dev/null 2>&1; then
+  useradd \
+    --create-home \
+    --shell /bin/bash \
+    "${admin_username}"
+fi
+
+usermod -aG sudo "${admin_username}"
+
+printf '%s ALL=(ALL:ALL) NOPASSWD:ALL\n' \
+  "${admin_username}" \
+  > /etc/sudoers.d/90-intern-task-admin
+
+chmod 0440 /etc/sudoers.d/90-intern-task-admin
+
+visudo -cf /etc/sudoers.d/90-intern-task-admin
+
+# 3. Configure the host firewall
+ufw default deny incoming
+ufw default allow outgoing
+
+ufw allow ${app_port}/tcp
+
+ufw --force enable
+
+# 4. Enable and start Docker
+systemctl enable --now docker
+
+# 5. Prepare application directory
+install -d -m 0755 /opt/intern-task-app/app
+
+# Reuse the Dockerfile from Task 1
+printf '%s' '${dockerfile_base64}' | \
+  base64 --decode > /opt/intern-task-app/Dockerfile
+
+# Reuse the Python application from Task 1
+printf '%s' '${app_source_base64}' | \
+  base64 --decode > /opt/intern-task-app/app/app.py
+
+# 6. Build the application image
+docker build \
+  --tag intern-task-app:local \
+  /opt/intern-task-app
+
+# 7. Create the systemd service
+cat > /etc/systemd/system/intern-task-app.service <<'UNIT'
+[Unit]
+Description=Intern Task Python Application
+Requires=docker.service ufw.service
+After=docker.service ufw.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host --user 10001:10001 --read-only --cap-drop ALL --security-opt no-new-privileges:true --env PORT=${app_port} intern-task-app:local
+
+ExecStop=/usr/bin/docker stop -t 10 intern-task-app
+
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# 8. Enable and start the application
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# 9. Verify application health
+curl --fail \
+  --silent \
+  --show-error \
+  --retry 15 \
+  --retry-connrefused \
+  --retry-delay 2 \
+  http://127.0.0.1:${app_port}/healthz
+
+echo
+echo "Application bootstrap completed successfully"

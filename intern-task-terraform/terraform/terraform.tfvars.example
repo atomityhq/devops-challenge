@@ -1,0 +1,30 @@
+
+# AWS configuration
+aws_region = "ap-south-1"
+
+# Project configuration
+project_name = "intern-task"
+
+# Networking configuration
+vpc_cidr           = "10.0.0.0/16"
+public_subnet_cidr = "10.0.1.0/24"
+availability_zone  = null
+
+# EC2 configuration
+# Placeholder AMI for local planning only.
+# Replace with a real regional Ubuntu AMI before deployment.
+ami_id           = "ami-0123456789abcdef0"
+instance_type    = "t3.micro"
+root_volume_size = 10
+
+# Security configuration
+# Documentation-only IP address for local testing.
+# Replace with your authorized network before deployment.
+ssh_allowed_cidr = "203.0.113.10/32"
+
+# Application configuration
+app_port       = 5000
+admin_username = "devops"
+
+# Local challenge testing only
+offline_plan = true

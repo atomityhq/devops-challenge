@@ -131,3 +131,275 @@ Run this yourself before asking for review — CI does not. It only checks
 - A PR description that separates what was wrong with the pipeline from
   what you did in the Terraform itself — two different problems, treat
   them that way in the writeup.
+
+
+
+
+---
+
+# Implementation Documentation
+
+## Overview
+
+This implementation provisions an AWS infrastructure configuration
+for running the containerized Python application developed in Task 1.
+
+The infrastructure is defined using Terraform and includes automated
+instance bootstrapping, security controls and GitHub Actions CI.
+
+## Architecture
+
+Internet
+    |
+Internet Gateway
+    |
+Public Route Table
+    |
+Public Subnet
+    |
+Security Group
+    |
+EC2 Instance
+    |
+Docker Container
+    |
+Python HTTP Application
+
+## Infrastructure Resources
+
+| Resource | Configuration |
+|----------|---------------|
+| AWS Region | ap-south-1 (configurable) |
+| VPC | 10.0.0.0/16 |
+| Public Subnet | 10.0.1.0/24 |
+| Internet Gateway | Public internet connectivity |
+| Route Table | Default route through Internet Gateway |
+| Route Association | Associates public subnet |
+| Security Group | Restricted SSH and public application port |
+| EC2 Instance | t3.micro (configurable) |
+| Operating System | Ubuntu 24.04 LTS x86_64 |
+| Root Storage | Encrypted 10 GiB gp3 |
+| Application Port | 5000 (configurable) |
+
+## Prerequisites
+
+- Terraform 1.12.0 or compatible version
+- Git
+- Docker for local application and bootstrap syntax testing
+- Internet access for Terraform provider installation
+
+A real AWS account is not required for offline validation and planning.
+
+## Repository Structure
+
+```text
+intern-task-terraform/
+├── README.md
+└── terraform/
+    ├── .gitignore
+    ├── .terraform.lock.hcl
+    ├── versions.tf
+    ├── providers.tf
+    ├── variables.tf
+    ├── network.tf
+    ├── security.tf
+    ├── main.tf
+    ├── outputs.tf
+    ├── user_data.sh.tftpl
+    └── terraform.tfvars.example
+```
+
+## Local Validation
+
+Run the following commands from the repository root:
+
+```bash
+cd intern-task-terraform/terraform
+
+terraform init -input=false
+terraform fmt -check -recursive
+terraform validate
+```
+
+## Offline Terraform Planning
+
+The example variable file contains placeholder values intended
+exclusively for offline testing.
+
+### Linux / Bash
+
+```bash
+export AWS_ACCESS_KEY_ID=mock_access_key
+export AWS_SECRET_ACCESS_KEY=mock_secret_key
+export AWS_EC2_METADATA_DISABLED=true
+
+unset AWS_SESSION_TOKEN
+
+terraform plan \
+  -refresh=false \
+  -input=false \
+  -var-file=terraform.tfvars.example \
+  -var="offline_plan=true"
+```
+
+### Windows / PowerShell
+
+```powershell
+$env:AWS_ACCESS_KEY_ID = "mock_access_key"
+$env:AWS_SECRET_ACCESS_KEY = "mock_secret_key"
+$env:AWS_EC2_METADATA_DISABLED = "true"
+
+Remove-Item Env:AWS_SESSION_TOKEN -ErrorAction SilentlyContinue
+
+$planArgs = @(
+    "plan"
+    "-refresh=false"
+    "-input=false"
+    "-var-file=terraform.tfvars.example"
+    "-var=offline_plan=true"
+)
+
+terraform @planArgs
+```
+
+Expected result:
+
+```text
+Plan: 7 to add, 0 to change, 0 to destroy.
+```
+
+## Automated EC2 Bootstrap
+
+The EC2 user-data template is responsible for:
+
+1. Installing Docker, UFW and required system packages.
+2. Creating a non-root administrative user.
+3. Configuring passwordless sudo for that user.
+4. Configuring the host firewall.
+5. Embedding the original Task 1 Dockerfile and Python application.
+6. Building the application Docker image.
+7. Creating a systemd service to manage the application container.
+8. Enabling automatic application startup and restart.
+9. Performing an application health check.
+
+Bootstrap logs are written to:
+
+```text
+/var/log/intern-task-bootstrap.log
+```
+
+The bootstrap script uses Docker host networking so that
+application ingress is controlled by the host firewall.
+
+## Security Controls
+
+- Restricted SSH CIDR at the AWS security group level.
+- Host firewall denies incoming traffic by default.
+- Only the configured application port is allowed by UFW.
+- Encrypted EBS root storage.
+- IMDSv2 required.
+- Non-root Docker container execution.
+- Read-only container filesystem.
+- All Linux container capabilities dropped.
+- Container privilege escalation disabled.
+- No real AWS credentials stored in the repository.
+- Terraform state and local variable files excluded from Git.
+
+The host firewall intentionally blocks SSH, even when the
+security group permits it. No remote login credentials or
+EC2 key pair are configured.
+
+The application exposes HTTP for demonstration purposes.
+Production use would require additional controls, including TLS.
+
+## Terraform Outputs
+
+| Output | Description |
+|--------|-------------|
+| instance_id | EC2 instance identifier |
+| public_ip | Public IPv4 address |
+| application_port | Application listening port |
+| application_url | Public application HTTP URL |
+
+The instance ID and public IP become available after a real
+deployment.
+
+## Lifecycle Management
+
+The EC2 configuration disables replacement triggered solely by
+user-data changes and ignores subsequent user-data modifications.
+
+This prevents application source or bootstrap changes from
+automatically replacing the instance.
+
+User data is intended for first-boot initialization. Changes
+to application source, bootstrap configuration or application
+port do not automatically update an existing instance.
+A separate deployment or instance replacement strategy would
+be required for subsequent application updates.
+
+## GitHub Actions CI
+
+The Terraform workflow is located at:
+
+```text
+.github/workflows/intern-task-terraform-ci.yml
+```
+
+The workflow performs:
+
+- Repository checkout
+- Terraform installation
+- Provider initialization using the committed lock file
+- Formatting verification
+- Configuration validation
+- Bootstrap script rendering and Bash syntax verification
+- EC2 user-data size verification
+- Offline Terraform planning
+- Resource and output verification
+- EC2 security configuration verification
+- Temporary file cleanup
+
+The workflow uses dummy AWS credentials and does not execute
+terraform apply or terraform destroy.
+
+## Local Testing Results
+
+The following checks were completed locally:
+
+| Test | Result |
+|------|--------|
+| Terraform initialization | Passed |
+| Terraform formatting | Passed |
+| Terraform validation | Passed |
+| Default infrastructure plan | Passed |
+| Alternative application port | Passed |
+| Alternative instance type | Passed |
+| Alternative network configuration | Passed |
+| Invalid variable rejection | Passed |
+| Bootstrap Bash syntax | Passed |
+| EC2 user-data size | Passed |
+| Docker image build | Passed |
+| Application HTTP endpoint | Passed |
+| Application health endpoint | Passed |
+| Non-root container execution | Passed |
+| Read-only container filesystem | Passed |
+| Seven planned AWS resources | Passed |
+| Four Terraform outputs | Passed |
+| Windows and Linux provider lock | Passed |
+| Local CI-style Terraform plan | Passed |
+
+## Deployment Limitations
+
+No actual AWS infrastructure was provisioned during testing.
+
+The AMI ID and SSH CIDR in the example variable file are
+documentation-only placeholders.
+
+Before a real deployment, valid regional AMI information,
+authorized network settings and AWS credentials would be
+required, and offline_plan must be disabled.
+
+Actual EC2 bootstrapping, AWS networking, host firewall
+enforcement and cloud-based application availability have
+not been verified through a live AWS deployment.
