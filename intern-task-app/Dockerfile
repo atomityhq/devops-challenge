@@ -4,6 +4,6 @@ EXPOSE 5000
 
 WORKDIR /app
 
-COPY app.py .
+COPY app/app.py .
 
 CMD ["python", "app.py"]
