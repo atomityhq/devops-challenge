@@ -45,4 +45,3 @@ jobs:
 
       - name: Validate configuration
         run: terraform validate
-EOF
