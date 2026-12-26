@@ -27,8 +27,9 @@ variable "subnet_cidr" {
 }
 
 variable "ami_id" {
-  description = "Valid Ubuntu AMI ID for the selected AWS region."
+  description = "Ubuntu AMI for us-east-1 (amd64). Override for other regions."
   type        = string
+  default     = "ami-0bc61800db4b2b4d5"
 }
 
 variable "instance_type" {
