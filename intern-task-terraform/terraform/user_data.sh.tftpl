@@ -1,0 +1,63 @@
+#!/bin/bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+# Create the administrative user
+useradd --create-home --shell /bin/bash appadmin
+
+echo "appadmin ALL=(ALL) NOPASSWD:ALL" \
+  > /etc/sudoers.d/appadmin
+
+chmod 0440 /etc/sudoers.d/appadmin
+visudo -cf /etc/sudoers.d/appadmin
+
+# Install required packages
+apt-get update
+apt-get install -y docker.io ufw curl
+
+systemctl enable --now docker
+
+# Configure the host firewall
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow ${app_port}/tcp
+ufw --force enable
+
+# Prepare application build context
+mkdir -p /opt/intern-task-app/app
+cd /opt/intern-task-app
+
+echo '${dockerfile_b64}' | base64 --decode > Dockerfile
+echo '${app_source_b64}' | base64 --decode > app/app.py
+
+# Build the application image
+docker build -t intern-task-app:local .
+
+# Configure systemd service
+cat > /etc/systemd/system/intern-task-app.service <<'EOF'
+[Unit]
+Description=Intern Task Python Application
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm --name intern-task-app --network host -e PORT=${app_port} intern-task-app:local
+ExecStop=/usr/bin/docker stop intern-task-app
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Enable automatic startup and start immediately
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service
+
+# Verify application health
+curl --fail --retry 10 --retry-connrefused \
+  --retry-delay 2 http://127.0.0.1:${app_port}/healthz
