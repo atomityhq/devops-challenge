@@ -1,0 +1,2 @@
+# Replace this example with your own public IPv4 address/CIDR before planning.
+ssh_cidr = "203.0.113.10/32"
