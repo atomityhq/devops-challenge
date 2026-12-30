@@ -1,0 +1,63 @@
+#cloud-config
+# Runs once, at first boot. Written for Ubuntu 24.04.
+
+users:
+  - name: ${admin_user}
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+%{ if ssh_public_key != null ~}
+    ssh_authorized_keys:
+      - ${jsonencode(ssh_public_key)}
+%{ endif ~}
+
+package_update: true
+packages:
+  - docker.io
+  - ufw
+
+write_files:
+  - path: /opt/intern-task-app/Dockerfile
+    encoding: b64
+    content: ${dockerfile_b64}
+  - path: /opt/intern-task-app/app/app.py
+    encoding: b64
+    content: ${app_source_b64}
+
+  - path: /etc/systemd/system/intern-task-app.service
+    content: |
+      [Unit]
+      Description=intern-task-app container
+      Requires=docker.service
+      After=docker.service
+
+      [Service]
+      # Remove a container left behind by a crash or power loss.
+      ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+      # Host networking on purpose: ports published with -p bypass ufw.
+      ExecStart=/usr/bin/docker run --rm --name intern-task-app \
+        --network host --read-only --cap-drop ALL \
+        --security-opt no-new-privileges intern-task-app:local
+      ExecStop=/usr/bin/docker stop intern-task-app
+      # 130 is a normal stop: the image's stop signal is SIGINT.
+      SuccessExitStatus=130
+      Restart=always
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  # Stop at the first failure.
+  - set -eux
+  # Firewall first, so a later failure can't leave the host open.
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow ${app_port}/tcp
+  - ufw allow from ${ssh_cidr} to any port 22 proto tcp
+  - ufw --force enable
+  - systemctl enable --now docker
+  - docker build -t intern-task-app:local /opt/intern-task-app
+  - systemctl daemon-reload
+  # Start now, and on every boot.
+  - systemctl enable --now intern-task-app

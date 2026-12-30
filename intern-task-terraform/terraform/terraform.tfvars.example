@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (ignored by git) and use your own IP.
+ssh_cidr = "203.0.113.7/32"

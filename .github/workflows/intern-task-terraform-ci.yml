@@ -2,17 +2,33 @@ name: intern-task-terraform ci
 
 on:
   pull_request:
+    # The module reads intern-task-app's Dockerfile and source, so changes
+    # there can break it too.
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/Dockerfile"
+      - "intern-task-app/app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   push:
     branches: [main]
     paths:
       - "intern-task-terraform/**"
+      - "intern-task-app/Dockerfile"
+      - "intern-task-app/app/**"
+      - ".github/workflows/intern-task-terraform-ci.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   validate:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # validate passes on an empty directory, so running from the repo root
+        # would check nothing.
+        working-directory: intern-task-terraform/terraform
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +38,10 @@ jobs:
 
       - name: Format check
         run: terraform fmt -check -recursive
+
+      # validate needs the provider's schemas.
+      - name: Init
+        run: terraform init -backend=false -input=false -lockfile=readonly
 
       - name: Validate
         run: terraform validate
