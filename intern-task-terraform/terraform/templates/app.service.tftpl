@@ -1,0 +1,23 @@
+[Unit]
+Description=${name} container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+# Builds only when the image is missing, so a reboot needs no network and a
+# build that fails is retried by Restart.
+ExecStartPre=/bin/sh -c 'docker image inspect ${image} >/dev/null 2>&1 || docker build -t ${image} ${source_dir}'
+ExecStartPre=-/usr/bin/docker rm -f ${name}
+# Host networking keeps the host firewall in charge: ports published by Docker
+# are forwarded before ufw's rules see them.
+ExecStart=/usr/bin/docker run --rm --name ${name} --network host -e PORT=${port} --read-only --cap-drop ALL --security-opt no-new-privileges ${image}
+ExecStop=/usr/bin/docker stop ${name}
+# The image stops on SIGINT, which Python reports as 130.
+SuccessExitStatus=130
+Restart=always
+RestartSec=10
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+# Allowlist: nothing enters the build context unless it is named here.
+*
+!requirements.txt
+!app/
+**/__pycache__/
+**/*.py[cod]
