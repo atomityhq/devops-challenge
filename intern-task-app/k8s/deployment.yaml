@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: intern-task-app
+  labels:
+    app: intern-task-app
+    app.kubernetes.io/name: intern-task-app
+    app.kubernetes.io/version: "1.0.0"
+  annotations:
+    kubernetes.io/description: Minimal Python HTTP service serving / and /healthz.
+spec:
+  replicas: 2
+  # Selectors are immutable, so only the stable label belongs here.
+  selector:
+    matchLabels:
+      app: intern-task-app
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: intern-task-app
+        app.kubernetes.io/name: intern-task-app
+        app.kubernetes.io/version: "1.0.0"
+      annotations:
+        kubectl.kubernetes.io/default-container: intern-task-app
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: intern-task-app
+          image: intern-task-app:local
+          # The image is side-loaded with `kind load`; no registry serves it.
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: "5000"
+          ports:
+            # Must match PORT. Probes and the Service refer to it by name.
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          # Fast to react: takes the pod out of the Service after ~10s.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          # Slower than readiness: restarts only after ~30s of failures.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            # Keep serving while the endpoint removal propagates. This is the
+            # kubelet's native sleep (Kubernetes 1.30+): distroless has no shell.
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

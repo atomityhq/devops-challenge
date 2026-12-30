@@ -1,0 +1,2 @@
+# Runtime dependencies. The app currently uses only the standard library.
+# Add pinned packages here; the Dockerfile installs them in their own layer.

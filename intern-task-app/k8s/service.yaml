@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: intern-task-app
+  labels:
+    app: intern-task-app
+    app.kubernetes.io/name: intern-task-app
+    app.kubernetes.io/version: "1.0.0"
+  annotations:
+    kubernetes.io/description: Cluster-internal HTTP entry point for intern-task-app.
+spec:
+  type: ClusterIP
+  selector:
+    app: intern-task-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

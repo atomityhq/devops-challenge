@@ -79,3 +79,24 @@ docker build -t intern-task-app:local .
 docker run --rm -p 8080:8080 -e PORT=8080 intern-task-app:local
 curl localhost:8080/healthz
 ```
+
+## Solution notes
+
+Run `./scripts/verify-kind.sh` to build, deploy and check everything in a
+throwaway `kind` cluster. It needs Docker, `kind`, `kubectl` and `curl`.
+
+- **Base image:** distroless Python 3.13, running as UID 65532. There is no
+  shell in the image; use `kubectl debug` to troubleshoot.
+- **Stop signal:** `SIGINT`, because Python as PID 1 ignores `SIGTERM`. Exit
+  code 130 with a `KeyboardInterrupt` traceback is a normal stop.
+- **`imagePullPolicy: IfNotPresent`:** the image is loaded onto the node, and
+  no registry has it.
+- **Probes:** readiness reacts in about 10s; liveness restarts a container
+  only after about 30s of failures.
+- **Security context:** non-root, no privilege escalation, no capabilities,
+  read-only root filesystem, `RuntimeDefault` seccomp profile.
+- **Changing the port:** update `PORT` and `containerPort` together in
+  `k8s/deployment.yaml`. The probes and Service use the port's name.
+- **Kubernetes version:** 1.30 or later, for the native `preStop` sleep.
+- **Known limitation:** the app's `HTTPServer` is single-threaded, so one idle
+  connection blocks that pod, including its probes.

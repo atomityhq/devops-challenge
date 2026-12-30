@@ -131,3 +131,32 @@ Run this yourself before asking for review — CI does not. It only checks
 - A PR description that separates what was wrong with the pipeline from
   what you did in the Terraform itself — two different problems, treat
   them that way in the writeup.
+
+## Solution notes
+
+Run `./scripts/verify.sh` for `fmt`, `init`, `validate`, `plan` and the
+re-plan checks. It needs Terraform 1.12 and Docker, but no AWS account.
+
+### What was wrong in the CI
+
+- **Wrong directory.** Every step ran at the repo root, which has no Terraform
+  files. `validate` passed there on an empty configuration, so CI was green
+  even for a broken module.
+- **No `terraform init`.** Once `validate` runs in the right place it needs the
+  provider, which only `init` installs.
+- **Path filters.** Changing the workflow did not run the workflow. The filters
+  now also cover the app files that the module embeds.
+
+### The Terraform module
+
+- **App:** the Dockerfile and source are read from `../intern-task-app` and
+  embedded in user data. The port is read from the Dockerfile's `EXPOSE`.
+- **User data and replacement:** cloud-init runs once per instance, so changed
+  user data never reaches a running one. `ignore_changes = [user_data]` stops
+  Terraform from acting on it. To apply new user data on purpose, run
+  `terraform apply -replace=aws_instance.app`.
+- **Host firewall:** `ufw` allows only the app port. The container uses host
+  networking, because ports published by Docker bypass `ufw`.
+- **SSH:** the security group allows it from `ssh_allowed_cidr`, but the host
+  firewall blocks it until you set `ssh_public_key`, which also installs the
+  key for the admin user. Both take effect at first boot.
