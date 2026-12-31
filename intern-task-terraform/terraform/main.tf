@@ -124,7 +124,7 @@ resource "aws_instance" "app" {
 
     ufw default deny incoming
     ufw default allow outgoing
-    ufw allow 22/tcp
+    ufw allow from ${var.ssh_cidr} to any port 22 proto tcp
     ufw allow ${var.app_port}/tcp
     ufw --force enable
   EOF
