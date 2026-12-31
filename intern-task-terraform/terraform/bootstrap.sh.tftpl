@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+useradd --gid users --create-home --shell /bin/bash operator
+echo 'operator ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/operator
+chmod 0440 /etc/sudoers.d/operator
+visudo -cf /etc/sudoers.d/operator
+
+apt-get -o Acquire::Retries=3 update
+apt-get -o Acquire::Retries=3 install -y nftables docker.io
+
+cat > /etc/nftables.conf <<'RULES'
+table inet app_guard {
+  chain input {
+    type filter hook input priority -10; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    udp sport 67 udp dport 68 accept
+    tcp dport ${app_port} accept
+  }
+  chain forward {
+    type filter hook forward priority -10; policy drop;
+  }
+}
+RULES
+nft -c -f /etc/nftables.conf
+systemctl enable --now nftables
+nft list table inet app_guard >/dev/null 2>&1 || nft -f /etc/nftables.conf
+
+systemctl enable --now docker
+
+app_dir=/opt/intern-task-app
+install -d "$app_dir/app"
+cd "$app_dir"
+base64 -d <<< '${dockerfile}' > Dockerfile
+base64 -d <<< '${app}' > app/app.py
+docker build -t intern-task-app:local .
+
+base64 -d <<< '${unit}' > /etc/systemd/system/intern-task-app.service
+systemctl daemon-reload
+systemctl enable --now intern-task-app.service

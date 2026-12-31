@@ -1,0 +1,21 @@
+[Unit]
+Description=Intern task HTTP service
+Requires=docker.service nftables.service
+After=docker.service nftables.service
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f intern-task-app
+ExecStart=/usr/bin/docker run --rm \
+    --name intern-task-app \
+    --network host \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    intern-task-app:local
+ExecStop=/usr/bin/docker stop -t 10 intern-task-app
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
