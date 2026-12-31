@@ -10,8 +10,7 @@ terraform {
 }
 
 provider "aws" {
-  region = var.aws_region
-
+  region                      = var.aws_region
   skip_credentials_validation = true
   skip_requesting_account_id  = true
   skip_region_validation      = true
@@ -77,8 +76,11 @@ resource "aws_instance" "app" {
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.app.id]
   associate_public_ip_address = true
+  key_name                    = var.key_name
 
-  user_data_replace_on_change = false
+  metadata_options {
+    http_tokens = "required"
+  }
 
   user_data = <<-EOF
     #!/usr/bin/env bash
@@ -91,6 +93,7 @@ resource "aws_instance" "app" {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
     apt-get install -y docker.io ufw
+
     systemctl enable --now docker
     usermod -aG docker appuser
 
@@ -102,7 +105,7 @@ resource "aws_instance" "app" {
 
     cat <<UNIT > /etc/systemd/system/intern-task-app.service
     [Unit]
-    Description=intern-task-app container
+    Description=Intern Task App Container
     After=docker.service
     Requires=docker.service
 

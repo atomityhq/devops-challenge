@@ -22,3 +22,9 @@ variable "ssh_cidr" {
   type        = string
   description = "Single CIDR allowed to SSH (e.g. 203.0.113.10/32)"
 }
+
+variable "key_name" {
+  type        = string
+  description = "EC2 key pair name for SSH access"
+  default     = "intern-task-key"
+}
