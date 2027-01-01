@@ -13,6 +13,11 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+# added defaults to set working directory to intern-task-terraform
+    defaults:
+      run:
+        working-directory: intern-task-terraform
+
     steps:
       - uses: actions/checkout@v4
 
@@ -22,6 +27,9 @@ jobs:
 
       - name: Format check
         run: terraform fmt -check -recursive
+# added a step to initialize terraform before validate
+      - name: Initialize Terraform
+        run: terraform init
 
       - name: Validate
         run: terraform validate
