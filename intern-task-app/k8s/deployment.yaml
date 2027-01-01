@@ -30,3 +30,4 @@ spec:
             httpGet:
               path: /healthz
               port: 5000
+# deployment.yaml
