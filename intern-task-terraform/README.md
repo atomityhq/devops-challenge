@@ -131,3 +131,59 @@ Run this yourself before asking for review — CI does not. It only checks
 - A PR description that separates what was wrong with the pipeline from
   what you did in the Terraform itself — two different problems, treat
   them that way in the writeup.
+
+---
+
+## Implementation notes
+
+### Terraform infrastructure
+
+The module creates a VPC, public subnet, internet gateway, public route table, and route-table association. Public IP assignment is enabled for instances in the subnet.
+
+The EC2 security group has exactly two inbound rules:
+- TCP 22 (SSH) from the required `ssh_cidr` variable.
+- TCP 8080 (application) from `0.0.0.0/0`.
+
+The module outputs the EC2 instance public IP and application port.
+
+The AWS provider uses the three required skip-validation arguments so Terraform can plan locally with placeholder credentials without deploying resources.
+
+### Instance bootstrap
+
+Cloud-init uses the EC2 `user_data` template to install Docker and UFW, create a non-root `devops` user with passwordless sudo, and configure the host firewall.
+
+The template embeds the actual Dockerfile and Python source from `intern-task-app`. It builds the application image on the instance and runs it through a systemd service.
+
+The service starts after Docker, restarts if the container exits, and is enabled at boot to survive instance reboots.
+
+### User data replacement behavior
+
+The EC2 resource sets `user_data_replace_on_change = false`. This resource-specific provider setting prevents a change to user data from automatically forcing instance replacement.
+
+Cloud-init normally runs at first boot. Updating user data on an existing instance does not guarantee that cloud-init will execute the updated script again.
+
+### CI workflow fixes
+
+The workflow now:
+- Triggers when the Terraform task, the application files it consumes, or the workflow itself changes.
+- Runs Terraform commands from `intern-task-terraform/terraform`.
+- Checks formatting using `terraform fmt -check -recursive`.
+- Initializes Terraform using `terraform init -backend=false` before validation.
+- Runs `terraform validate` after initialization.
+
+### Local verification
+
+From the repository root, run these commands:
+
+    cd intern-task-terraform/terraform
+    export AWS_ACCESS_KEY_ID=fake
+    export AWS_SECRET_ACCESS_KEY=fake
+    export AWS_DEFAULT_REGION=us-east-1
+    terraform fmt -check -recursive
+    terraform init -backend=false
+    terraform validate
+    terraform plan -var="ssh_cidr=203.0.113.10/32"
+
+Formatting and validation succeeded locally. The example plan produced seven resources to add, with no resources applied.
+
+No AWS deployment was performed. The example SSH CIDR is for local planning only.
