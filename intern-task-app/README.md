@@ -79,3 +79,58 @@ docker build -t intern-task-app:local .
 docker run --rm -p 8080:8080 -e PORT=8080 intern-task-app:local
 curl localhost:8080/healthz
 ```
+## Implementation Notes
+
+### Docker Image
+
+- Uses the official `python:3.12-slim` base image for a lightweight runtime.
+- Configures the application to listen on port `8080` through the `PORT` environment variable.
+- Runs as a dedicated non-root user with UID `999` and GID `999`.
+- Disables Python bytecode generation and enables unbuffered output.
+
+### Kubernetes Deployment
+
+- Runs two replicas for basic availability.
+- Uses `IfNotPresent` because the image is built locally and loaded into the Kind cluster.
+- Configures readiness and liveness probes against `/healthz`.
+- Defines CPU and memory requests and limits.
+- Runs with a restrictive security context, including non-root execution, disabled privilege escalation, and dropped Linux capabilities.
+- Exposes the application through a ClusterIP Service on port `80`, targeting container port `8080`.
+
+### Local Verification
+
+The Docker image was built successfully:
+
+```bash
+docker build -t intern-task-app:local ./intern-task-app
+```
+
+The image was loaded into the Kind cluster, and the Kubernetes resources were deployed:
+
+```bash
+kind load docker-image intern-task-app:local --name intern-task
+kubectl apply -f intern-task-app/k8s/
+kubectl rollout status deployment/intern-task-app --timeout=120s
+kubectl get pods
+kubectl get svc intern-task-app
+```
+
+The application was tested through port forwarding:
+
+```bash
+kubectl port-forward svc/intern-task-app 8080:80
+```
+
+In another terminal:
+
+```bash
+curl -i http://localhost:8080/
+curl -i http://localhost:8080/healthz
+```
+
+Both endpoints returned HTTP 200 with the expected responses:
+
+- `/` returned `hello from intern-task`.
+- `/healthz` returned `ok`.
+
+Ten consecutive homepage requests also returned the expected response. The running Kubernetes container was verified to use non-root UID and GID `999`.
